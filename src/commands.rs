@@ -1,6 +1,5 @@
 
 use std::collections::VecDeque;
-use std::collections::btree_map::IterMut;
 use std::net::TcpStream;
 use std::sync::{Condvar, Mutex};
 use std::time::{Duration, Instant};
@@ -40,6 +39,9 @@ pub enum Command {
     BLPop {
         key: String,
         timeout_until: Option<Instant>,
+    },
+    Type {
+        key: String,
     },
 
 }
@@ -125,6 +127,10 @@ pub fn parse_command(content: &[u8]) -> Option<Command> {
 
             Some(Command::BLPop { key, timeout_until })
         },
+        "TYPE" => {
+            let key = parts.next()?.into();
+            Some(Command::Type { key })
+        }
         _ => None,
     }
 }
@@ -292,6 +298,25 @@ fn blpop(
     }
 }
 
+pub fn type_cd(
+    stream: &mut TcpStream,
+    db: &Mutex<Db>,
+    key: String,
+) {
+    let db = db.lock().unwrap();
+    match db.get(&key) {
+        Some(Entry {value: Value::List(_), ..}) => {
+            resp::send_simple_string(stream, "list");
+        },
+        Some(Entry {value: Value::Text(_), ..}) => {
+            resp::send_simple_string(stream, "string");
+        },
+        None => {
+            resp::send_simple_string(stream, "none");
+        },
+    }
+}
+
 
 pub fn execute_command(
     command: Command,
@@ -309,6 +334,7 @@ pub fn execute_command(
         Command::LRange { key, start, end } => lrange(stream, db, key, start, end),
         Command::LLEN { key } => llen(stream, db, key),
         Command::BLPop { key, timeout_until } => blpop(stream, db, key, timeout_until, pushed),
+        Command::Type { key } => type_cd(stream, db, key),
         Command::Set {
             key,
             value,
