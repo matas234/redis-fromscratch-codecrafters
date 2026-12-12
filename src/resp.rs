@@ -1,36 +1,32 @@
-use std::{io::Write, net::TcpStream};
-
-pub fn send_bulk_string(stream: &mut TcpStream, word: &str) {
-    stream
-        .write_all(format!("${}\r\n{}\r\n", word.len(), word).as_bytes())
-        .unwrap();
+pub enum Reply {
+    Simple(&'static str),
+    Bulk(String),
+    Integer(i64),
+    Array(Vec<String>),
+    NullBulk,
+    NullArray,
+    Nothing,
 }
 
-pub fn send_simple_string(stream: &mut TcpStream, word: &str) {
-    stream
-        .write_all(format!("+{}\r\n", word).as_bytes())
-        .unwrap();
-}
-
-pub fn send_list(stream: &mut TcpStream, list: &[String]) {
-    let mut reply = format!("*{}\r\n", list.len());
-
-    for item in list {
-        reply.push_str(&format!("${}\r\n{}\r\n",item.len(), item));
+impl Reply {
+    pub fn encode(&self) -> String {
+        match self {
+            Self::Simple(text) => format!("+{text}\r\n"),
+            Self::Bulk(text) => encode_bulk(text),
+            Self::Integer(number) => format!(":{number:+}\r\n"),
+            Self::Array(items) => encode_array(items),
+            Self::NullBulk => "$-1\r\n".into(),
+            Self::NullArray => "*-1\r\n".into(),
+            Self::Nothing => String::new(),
+        }
     }
-    stream.write_all(reply.as_bytes()).unwrap();
 }
 
-pub fn send_null_list(stream: &mut TcpStream) {
-    stream.write_all("*-1\r\n".as_bytes()).unwrap();
+fn encode_bulk(text: &str) -> String {
+    format!("${}\r\n{text}\r\n", text.len())
 }
 
-pub fn send_integer(stream: &mut TcpStream, number: i64) {
-    stream
-        .write_all(format!(":{:+}\r\n", number).as_bytes())
-        .unwrap();
-}
-
-pub fn send_null_bulk_string(stream: &mut TcpStream) {
-    stream.write_all(b"$-1\r\n").unwrap();
+fn encode_array(items: &[String]) -> String {
+    let body: String = items.iter().map(|item| encode_bulk(item)).collect();
+    format!("*{}\r\n{body}", items.len())
 }
