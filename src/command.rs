@@ -36,14 +36,25 @@ pub enum Command {
     Type {
         key: String,
     },
+    XAdd {
+        key: String,
+        entry_id: String,
+        fields: Vec<(String, String)>,
+    },
+    XRange {
+        key: String,
+        start_id: String,
+        end_id: String,
+    },
+    XRead {
+        key: String,
+        id: String
+    }
 }
 
 pub fn parse_command(content: &[u8]) -> Option<Command> {
     let text = String::from_utf8_lossy(content);
-    let mut parts = text
-        .split("\r\n")
-        .filter(|line| !line.is_empty() && !line.starts_with(['*', '$']));
-
+    let mut parts = text.split("\r\n").skip(2).step_by(2);
     match parts.next()? {
         "PING" => Some(Command::Ping),
         "ECHO" => Some(Command::Echo(parts.next()?.into())),
@@ -109,6 +120,41 @@ pub fn parse_command(content: &[u8]) -> Option<Command> {
             let key = parts.next()?.into();
             Some(Command::Type { key })
         }
+        "XADD" => {
+            let key = parts.next()?.into();
+            let entry_id = parts.next()?.into();
+
+            let mut fields: Vec<(String, String)> = Vec::new();
+
+            // bad input accepted (odd)
+            while let Some(field_key) = parts.next()
+                && let Some(field_entry) = parts.next()
+            {
+                fields.push((field_key.to_string(), field_entry.to_string()));
+            }
+            Some(Command::XAdd {
+                key,
+                entry_id,
+                fields,
+            })
+        }
+        "XRANGE" => {
+            let key = parts.next()?.into();
+            let start_id = parts.next()?.into();
+            let end_id = parts.next()?.into();
+
+            Some(Command::XRange {
+                key,
+                start_id,
+                end_id,
+            })
+        },
+        "XREAD STREAMS" => {
+            let key = parts.next()?.into();
+            let id = parts.next()?.into();
+            Some(Command::XRead { key, id })
+        }
         _ => None,
     }
 }
+ 

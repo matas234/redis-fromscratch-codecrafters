@@ -1,6 +1,6 @@
 use std::sync::Mutex;
 
-use crate::db::{Db, Entry, Value};
+use crate::db::{Db, StoredValue, Value};
 use crate::resp::Reply;
 
 pub(super) fn get(db: &Mutex<Db>, key: &str) -> Reply {
@@ -15,10 +15,11 @@ fn send_value(value: &Value) -> Reply {
     match value {
         Value::Text(text) => Reply::Bulk(text.clone()),
         Value::List(list) => Reply::Array(list.iter().cloned().collect()),
+        Value::Stream(_) => Reply::Nothing,
     }
 }
 
-pub(super) fn set(db: &Mutex<Db>, key: String, entry: Entry) -> Reply {
+pub(super) fn set(db: &Mutex<Db>, key: String, entry: StoredValue) -> Reply {
     db.lock().unwrap().insert(key, entry);
     Reply::Simple("OK")
 }

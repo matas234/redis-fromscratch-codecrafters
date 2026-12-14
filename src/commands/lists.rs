@@ -2,7 +2,7 @@ use std::collections::VecDeque;
 use std::sync::{Condvar, Mutex};
 use std::time::{Duration, Instant};
 
-use crate::db::{Db, Entry, Value};
+use crate::db::{Db, StoredValue, Value};
 use crate::resp::Reply;
 
 pub(super) fn rpush(
@@ -31,17 +31,23 @@ pub(super) fn lpush(
     reply
 }
 
-fn push(db: &Mutex<Db>, key: String, add: impl FnOnce(&mut VecDeque<String>)) -> Reply {
+fn push(
+    db: &Mutex<Db>,
+    key: String,
+    add: impl FnOnce(&mut VecDeque<String>),
+) -> Reply {
     let mut db = db.lock().unwrap();
 
-    let entry = db.entry(key).or_insert_with(|| Entry {
+    let entry = db.entry(key).or_insert_with(|| StoredValue {
         value: Value::List(VecDeque::new()),
         expires_at: None,
     });
 
     let Value::List(list) = &mut entry.value else {
-        println!("WRONGTYPE");
-        return Reply::Nothing;
+        return Reply::Error(
+            "WRONGTYPE",
+            "Operation against a key holding the wrong kind of value",
+        );
     };
     add(list);
     Reply::Integer(list.len() as i64)
@@ -57,7 +63,7 @@ fn to_position(index: i64, length: usize) -> usize {
 pub(super) fn lrange(db: &Mutex<Db>, key: &str, start: i64, end: i64) -> Reply {
     let db = db.lock().unwrap();
     match db.get(key) {
-        Some(Entry {
+        Some(StoredValue {
             value: Value::List(list),
             ..
         }) => {
@@ -70,10 +76,10 @@ pub(super) fn lrange(db: &Mutex<Db>, key: &str, start: i64, end: i64) -> Reply {
             }
             Reply::Array(list.range(start..=end).cloned().collect())
         }
-        Some(_) => {
-            println!("cannot perform lrange");
-            Reply::Nothing
-        }
+        Some(_) => Reply::Error(
+            "WRONGTYPE",
+            "Operation against a key holding the wrong kind of value",
+        ),
         None => Reply::Array(Vec::new()),
     }
 }
@@ -81,14 +87,14 @@ pub(super) fn lrange(db: &Mutex<Db>, key: &str, start: i64, end: i64) -> Reply {
 pub(super) fn llen(db: &Mutex<Db>, key: &str) -> Reply {
     let db = db.lock().unwrap();
     match db.get(key) {
-        Some(Entry {
+        Some(StoredValue {
             value: Value::List(list),
             ..
         }) => Reply::Integer(list.len() as i64),
-        Some(_) => {
-            println!("cannot perform llen on non list");
-            Reply::Nothing
-        }
+        Some(_) => Reply::Error(
+            "WRONGTYPE",
+            "Operation against a key holding the wrong kind of value",
+        ),
         None => Reply::Integer(0),
     }
 }
@@ -97,13 +103,15 @@ pub(super) fn lpop(db: &Mutex<Db>, key: &str, number: Option<usize>) -> Reply {
     let mut db = db.lock().unwrap();
 
     let list = match db.get_mut(key) {
-        Some(Entry {
+        Some(StoredValue {
             value: Value::List(list),
             ..
         }) => list,
         Some(_) => {
-            println!("WRONGTYPE");
-            return Reply::Nothing;
+            return Reply::Error(
+                "WRONGTYPE",
+                "Operation against a key holding the wrong kind of value",
+            );
         }
         None => return Reply::Bulk(String::new()),
     };
@@ -116,7 +124,7 @@ pub(super) fn lpop(db: &Mutex<Db>, key: &str, number: Option<usize>) -> Reply {
 }
 
 fn pop_first(db: &mut Db, key: &str) -> Option<String> {
-    let Some(Entry {
+    let Some(StoredValue {
         value: Value::List(list),
         ..
     }) = db.get_mut(key)
