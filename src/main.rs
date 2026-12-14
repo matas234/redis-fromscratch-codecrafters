@@ -6,7 +6,10 @@ use std::thread;
 mod command;
 mod commands;
 mod db;
+mod error;
 mod resp;
+mod stream_id;
+mod timeout;
 
 use command::parse_command;
 use commands::execute_command;
@@ -18,6 +21,16 @@ struct Store {
     pushed: Condvar,
 }
 
+fn respond(input: &[u8], store: &Store) -> String {
+    let result = parse_command(input).and_then(|command| {
+        execute_command(command, &store.db, &store.pushed)
+    });
+    match result {
+        Ok(reply) => reply.encode(),
+        Err(error) => format!("-{error}\r\n"),
+    }
+}
+
 fn handle_client(stream: &mut TcpStream, store: &Store) {
     let mut buffer = [0u8; 512];
     loop {
@@ -25,13 +38,8 @@ fn handle_client(stream: &mut TcpStream, store: &Store) {
         if bytes_read == 0 {
             break;
         }
-        match parse_command(&buffer[..bytes_read]) {
-            Some(command) => {
-                let reply = execute_command(command, &store.db, &store.pushed);
-                stream.write_all(reply.encode().as_bytes()).unwrap();
-            }
-            None => println!("invalid message"),
-        }
+        let response = respond(&buffer[..bytes_read], store);
+        stream.write_all(response.as_bytes()).unwrap();
     }
 }
 

@@ -1,7 +1,137 @@
 use std::collections::{HashMap, VecDeque};
 use std::time::Instant;
 
-pub type Db = HashMap<String, StoredValue>;
+use crate::error::CommandError;
+use crate::stream_id::StreamId;
+
+pub type Array = VecDeque<String>;
+pub type Stream = Vec<StreamEntry>;
+
+pub trait FromValue {
+    fn from_value(value: &Value) -> Option<&Self>;
+}
+
+impl FromValue for Array {
+    fn from_value(value: &Value) -> Option<&Self> {
+        match value {
+            Value::List(list) => Some(list),
+            _ => None,
+        }
+    }
+}
+
+impl FromValue for Stream {
+    fn from_value(value: &Value) -> Option<&Self> {
+        match value {
+            Value::Stream(entries) => Some(entries),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Default)]
+pub struct Db {
+    entries: HashMap<String, StoredValue>,
+}
+
+impl Db {
+    pub fn value(&self, key: &str) -> Option<&Value> {
+        let stored = self.entries.get(key)?;
+        if stored.is_expired() {
+            return None;
+        }
+        Some(&stored.value)
+    }
+
+    /// A missing key is `None`; a key holding another type is an error.
+    pub fn get<T: FromValue>(
+        &self,
+        key: &str,
+    ) -> Result<Option<&T>, CommandError> {
+        let Some(value) = self.value(key) else {
+            return Ok(None);
+        };
+        match T::from_value(value) {
+            Some(typed) => Ok(Some(typed)),
+            None => Err(CommandError::WrongType),
+        }
+    }
+
+    /// A missing key reads as an empty stream.
+    pub fn stream(
+        &self,
+        key: &str,
+    ) -> Result<&[StreamEntry], CommandError> {
+        Ok(self.get::<Stream>(key)?.map_or(&[], Vec::as_slice))
+    }
+
+    pub fn stream_entries_after(
+        &self,
+        key: &str,
+        after: StreamId,
+    ) -> Result<&[StreamEntry], CommandError> {
+        let entries = self.stream(key)?;
+        let start =
+            entries.partition_point(|entry| entry.id <= after);
+        Ok(&entries[start..])
+    }
+
+    pub fn insert(&mut self, key: String, stored: StoredValue) {
+        self.entries.insert(key, stored);
+    }
+
+    pub fn append_entry(
+        &mut self,
+        key: String,
+        entry_id: &str,
+        fields: Vec<(String, String)>,
+    ) -> Result<StreamId, CommandError> {
+        let last_entry = self.stream(&key)?.last();
+        let last_id = last_entry.map(|entry| entry.id);
+
+        let id = StreamId::for_xadd(entry_id, last_id)?;
+        let stored =
+            self.entries.entry(key).or_insert_with(|| StoredValue {
+                value: Value::Stream(Stream::new()),
+                expires_at: None,
+            });
+        let Value::Stream(entries) = &mut stored.value else {
+            return Err(CommandError::WrongType);
+        };
+        entries.push(StreamEntry { id, fields });
+        Ok(id)
+    }
+
+    pub fn list_mut(
+        &mut self,
+        key: &str,
+    ) -> Result<Option<&mut Array>, CommandError> {
+        match self
+            .entries
+            .get_mut(key)
+            .map(|stored| &mut stored.value)
+        {
+            Some(Value::List(list)) => Ok(Some(list)),
+            Some(_) => Err(CommandError::WrongType),
+            None => Ok(None),
+        }
+    }
+
+    pub fn list_or_create(
+        &mut self,
+        key: String,
+    ) -> Result<&mut Array, CommandError> {
+        let stored =
+            self.entries.entry(key).or_insert_with(|| StoredValue {
+                value: Value::List(Array::new()),
+                expires_at: None,
+            });
+        match &mut stored.value {
+            Value::List(list) => Ok(list),
+            _ => Err(CommandError::WrongType),
+        }
+    }
+}
 
 // HashMap: key → StoredValue
 //                  ├── expires_at
@@ -24,17 +154,11 @@ impl StoredValue {
 }
 pub enum Value {
     Text(String),
-    List(VecDeque<String>),
-    Stream(Vec<StreamEntry>),
+    List(Array),
+    Stream(Stream),
 }
 
 pub struct StreamEntry {
     pub id: StreamId,
     pub fields: Vec<(String, String)>,
-}
-
-#[derive(Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord)]
-pub struct StreamId {
-    pub ms: u64,
-    pub seq: u64,
 }

@@ -1,25 +1,35 @@
 use std::sync::Mutex;
 
 use crate::db::{Db, StoredValue, Value};
+use crate::error::CommandError;
 use crate::resp::Reply;
 
-pub(super) fn get(db: &Mutex<Db>, key: &str) -> Reply {
+pub(super) fn get(
+    db: &Mutex<Db>,
+    key: &str,
+) -> Result<Reply, CommandError> {
     let db = db.lock().unwrap();
-    match db.get(key) {
-        Some(entry) if !entry.is_expired() => send_value(&entry.value),
-        _ => Reply::NullBulk,
+    match db.value(key) {
+        Some(value) => to_reply(value),
+        None => Ok(Reply::NullBulk),
     }
 }
 
-fn send_value(value: &Value) -> Reply {
+fn to_reply(value: &Value) -> Result<Reply, CommandError> {
     match value {
-        Value::Text(text) => Reply::Bulk(text.clone()),
-        Value::List(list) => Reply::Array(list.iter().cloned().collect()),
-        Value::Stream(_) => Reply::Nothing,
+        Value::Text(text) => Ok(Reply::Bulk(text.clone())),
+        Value::List(list) => {
+            Ok(Reply::Array(list.iter().cloned().collect()))
+        }
+        Value::Stream(_) => Err(CommandError::WrongType),
     }
 }
 
-pub(super) fn set(db: &Mutex<Db>, key: String, entry: StoredValue) -> Reply {
+pub(super) fn set(
+    db: &Mutex<Db>,
+    key: String,
+    entry: StoredValue,
+) -> Result<Reply, CommandError> {
     db.lock().unwrap().insert(key, entry);
-    Reply::Simple("OK")
+    Ok(Reply::Simple("OK"))
 }

@@ -4,10 +4,9 @@ pub enum Reply {
     Integer(i64),
     Array(Vec<String>),
     Nested(Vec<Self>),
-    Error(&'static str, &'static str),
     NullBulk,
     NullArray,
-    Nothing,
+    // Nothing,
 }
 
 impl Reply {
@@ -18,10 +17,9 @@ impl Reply {
             Self::Integer(number) => format!(":{number:+}\r\n"),
             Self::Array(items) => encode_array(items),
             Self::Nested(replies) => encode_nested(replies),
-            Self::Error(err_type, text) => format!("-{err_type} {text}\r\n"),
             Self::NullBulk => "$-1\r\n".into(),
             Self::NullArray => "*-1\r\n".into(),
-            Self::Nothing => String::new(),
+            //  Self::Nothing => String::new(),
         }
     }
 }
@@ -31,7 +29,8 @@ fn encode_bulk(text: &str) -> String {
 }
 
 fn encode_array(items: &[String]) -> String {
-    let body: String = items.iter().map(|item| encode_bulk(item)).collect();
+    let body: String =
+        items.iter().map(|item| encode_bulk(item)).collect();
     format!("*{}\r\n{body}", items.len())
 }
 

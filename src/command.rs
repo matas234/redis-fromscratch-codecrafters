@@ -1,3 +1,6 @@
+use crate::error::CommandError;
+use crate::timeout::Timeout;
+
 use std::time::{Duration, Instant};
 
 pub enum Command {
@@ -31,7 +34,7 @@ pub enum Command {
     },
     BLPop {
         key: String,
-        timeout_until: Option<Instant>,
+        timeout_until: Timeout,
     },
     Type {
         key: String,
@@ -47,114 +50,205 @@ pub enum Command {
         end_id: String,
     },
     XRead {
-        key: String,
-        id: String
+        keys: Vec<String>,
+        ids: Vec<String>,
+        timeout_until: Timeout,
+    },
+}
+
+struct Args<I> {
+    parts: I,
+    command: String,
+}
+
+impl<'a, I: Iterator<Item = &'a str>> Args<I> {
+    fn next_arg(&mut self) -> Result<&'a str, CommandError> {
+        self.parts.next().ok_or_else(|| {
+            CommandError::WrongArguments(self.command.clone())
+        })
     }
 }
 
-pub fn parse_command(content: &[u8]) -> Option<Command> {
+fn next_number<'a, T: std::str::FromStr>(
+    parts: &mut impl Iterator<Item = &'a str>,
+) -> Result<T, CommandError> {
+    let text = parts.next().ok_or(CommandError::WrongArgCount)?;
+    text.parse().map_err(|_| CommandError::NotAnInteger)
+}
+
+fn parse_expiry<'a>(
+    parts: &mut impl Iterator<Item = &'a str>,
+) -> Result<Option<Duration>, CommandError> {
+    let Some(option) = parts.next() else {
+        return Ok(None);
+    };
+    if option.eq_ignore_ascii_case("PX") {
+        let expiry: u64 = next_number(parts)?;
+        return Ok(Some(Duration::from_millis(expiry)));
+    }
+    if option.eq_ignore_ascii_case("EX") {
+        let expiry: u64 = next_number(parts)?;
+        return Ok(Some(Duration::from_secs(expiry)));
+    }
+    Err(CommandError::Syntax)
+}
+
+pub fn parse_command(
+    content: &[u8],
+) -> Result<Command, CommandError> {
     let text = String::from_utf8_lossy(content);
+
     let mut parts = text.split("\r\n").skip(2).step_by(2);
-    match parts.next()? {
-        "PING" => Some(Command::Ping),
-        "ECHO" => Some(Command::Echo(parts.next()?.into())),
-        "GET" => Some(Command::Get(parts.next()?.into())),
+    let command_name = parts.next().ok_or(CommandError::Syntax)?;
+
+    let mut args = Args {
+        parts,
+        command: command_name.to_lowercase(),
+    };
+
+    match command_name {
+        "PING" => Ok(Command::Ping),
+        "ECHO" => Ok(Command::Echo(args.next_arg()?.into())),
+        "GET" => Ok(Command::Get(args.next_arg()?.into())),
         "SET" => {
-            let key = parts.next()?.into();
-            let value = parts.next()?.into();
-            let expiry = match parts.next() {
-                Some(option) if option.eq_ignore_ascii_case("PX") => {
-                    Some(Duration::from_millis(parts.next()?.parse().ok()?))
-                }
-                Some(option) if option.eq_ignore_ascii_case("EX") => {
-                    Some(Duration::from_secs(parts.next()?.parse().ok()?))
-                }
-                Some(_) => return None,
-                None => None,
-            };
-            let expires_at = expiry.map(|duration| Instant::now() + duration);
-            Some(Command::Set {
+            let key = args.next_arg()?.into();
+            let value = args.next_arg()?.into();
+            let expiry = parse_expiry(&mut args.parts)?;
+            let expires_at =
+                expiry.map(|duration| Instant::now() + duration);
+            Ok(Command::Set {
                 key,
                 value,
                 expires_at,
             })
         }
         "RPUSH" => {
-            let key = parts.next()?.into();
-            let elements = parts.map(String::from).collect();
-            Some(Command::RPush { key, elements })
+            let key = args.next_arg()?.into();
+            let elements = args.parts.map(String::from).collect();
+            Ok(Command::RPush { key, elements })
         }
         "LPUSH" => {
-            let key = parts.next()?.into();
-            let elements = parts.map(String::from).collect();
-            Some(Command::LPush { key, elements })
+            let key = args.next_arg()?.into();
+            let elements = args.parts.map(String::from).collect();
+            Ok(Command::LPush { key, elements })
         }
         "LPOP" => {
-            let key = parts.next()?.into();
-            let number = match parts.next() {
-                Some(part) => Some(part.parse().ok()?),
+            let key = args.next_arg()?.into();
+            let number = match args.parts.next() {
+                Some(text) => Some(
+                    text.parse()
+                        .map_err(|_| CommandError::NotAnInteger)?,
+                ),
                 None => None,
             };
-            Some(Command::LPop { key, number })
+            Ok(Command::LPop { key, number })
         }
         "LRANGE" => {
-            let key = parts.next()?.into();
-            let start = parts.next()?.parse().ok()?;
-            let end = parts.next()?.parse().ok()?;
-            Some(Command::LRange { key, start, end })
+            let key = args.next_arg()?.into();
+            let start: i64 = next_number(&mut args.parts)?;
+            let end: i64 = next_number(&mut args.parts)?;
+            Ok(Command::LRange { key, start, end })
         }
         "LLEN" => {
-            let key = parts.next()?.into();
-            Some(Command::LLen { key })
+            let key = args.next_arg()?.into();
+            Ok(Command::LLen { key })
         }
         "BLPOP" => {
-            let key = parts.next()?.into();
-            let seconds: f64 = parts.next()?.parse().ok()?;
+            let key = args.next_arg()?.into();
+            let seconds: f64 = next_number(&mut args.parts)?;
 
-            let timeout_until = (seconds > 0.0)
-                .then(|| Instant::now() + Duration::from_secs_f64(seconds));
-
-            Some(Command::BLPop { key, timeout_until })
+            let duration = Duration::try_from_secs_f64(seconds)
+                .map_err(|_| CommandError::Syntax)?;
+            let timeout_until = Timeout::to_timeout(duration);
+            Ok(Command::BLPop { key, timeout_until })
         }
         "TYPE" => {
-            let key = parts.next()?.into();
-            Some(Command::Type { key })
+            let key = args.next_arg()?.into();
+            Ok(Command::Type { key })
         }
         "XADD" => {
-            let key = parts.next()?.into();
-            let entry_id = parts.next()?.into();
+            let key = args.next_arg()?.into();
+            let entry_id = args.next_arg()?.into();
 
             let mut fields: Vec<(String, String)> = Vec::new();
 
             // bad input accepted (odd)
-            while let Some(field_key) = parts.next()
-                && let Some(field_entry) = parts.next()
+            while let Some(field_key) = args.parts.next()
+                && let Some(field_entry) = args.parts.next()
             {
-                fields.push((field_key.to_string(), field_entry.to_string()));
+                fields.push((
+                    field_key.to_string(),
+                    field_entry.to_string(),
+                ));
             }
-            Some(Command::XAdd {
+            Ok(Command::XAdd {
                 key,
                 entry_id,
                 fields,
             })
         }
         "XRANGE" => {
-            let key = parts.next()?.into();
-            let start_id = parts.next()?.into();
-            let end_id = parts.next()?.into();
+            let key = args.next_arg()?.into();
+            let start_id = args.next_arg()?.into();
+            let end_id = args.next_arg()?.into();
 
-            Some(Command::XRange {
+            Ok(Command::XRange {
                 key,
                 start_id,
                 end_id,
             })
-        },
-        "XREAD STREAMS" => {
-            let key = parts.next()?.into();
-            let id = parts.next()?.into();
-            Some(Command::XRead { key, id })
         }
-        _ => None,
+        "XREAD" => {
+            let timeout_until = match args
+                .next_arg()?
+                .to_ascii_lowercase()
+                .as_str()
+            {
+                "streams" => Timeout::NoBlock,
+                "block" => {
+                    let value = args.next_arg()?;
+                    let duration_to_timeout = value
+                        .parse::<u64>()
+                        .map_err(|_| CommandError::Syntax)?;
+                    if !args
+                        .next_arg()?
+                        .eq_ignore_ascii_case("streams")
+                    {
+                        return Err(CommandError::Syntax);
+                    }
+                    Timeout::to_timeout(Duration::from_millis(
+                        duration_to_timeout,
+                    ))
+                }
+                _ => {
+                    return Err(CommandError::WrongArguments(
+                        "XREAD".into(),
+                    ));
+                }
+            };
+
+            let mut keys_ids: Vec<String> = Vec::new();
+
+            for value in args.parts {
+                keys_ids.push(value.to_string());
+            }
+
+            if !keys_ids.len().is_multiple_of(2) {
+                return Err(CommandError::StreamUnbalanced);
+            }
+
+            let mid = keys_ids.len() / 2;
+
+            let (keys, ids) = keys_ids.split_at(mid);
+
+            Ok(Command::XRead {
+                keys: Vec::from(keys),
+                ids: Vec::from(ids),
+                timeout_until,
+            })
+        }
+        unknown_command => {
+            Err(CommandError::UnknownCommand(unknown_command.into()))
+        }
     }
 }
- 

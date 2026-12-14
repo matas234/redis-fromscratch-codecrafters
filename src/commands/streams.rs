@@ -1,106 +1,23 @@
-use std::sync::Mutex;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::sync::{Condvar, Mutex};
+use std::time::Instant;
 
-use crate::db::{Db, StoredValue, StreamEntry, StreamId, Value};
-use crate::resp::Reply::{self, Error};
-
-const INVALID: &str = "Invalid stream ID specified as stream command argument";
-const ZERO: &str = "The ID specified in XADD must be greater than 0-0";
-const TOO_SMALL: &str = "The ID specified in XADD is equal or smaller than the \
-                        target stream top item";
-
-fn parse_seq(
-    seq: &str,
-    ms: u64,
-    last: Option<StreamId>,
-) -> Result<u64, &'static str> {
-    if seq != "*" {
-        return seq.parse().map_err(|_| INVALID);
-    }
-    match last {
-        // If there are already entries with the same time part,
-        // the new sequence number is the last sequence number plus 1.
-        Some(last) if ms == last.ms => Ok(last.seq + 1),
-        // The only exception is when the time part is 0.
-        // In that case, the default sequence number starts at 1
-        _ if ms == 0 => Ok(1),
-        // If the stream is empty for a given time part, the sequence number starts at 0
-        _ => Ok(0),
-    }
-}
-
-fn now_ms() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .expect("system clock is before 1970")
-        .as_millis() as u64
-}
-
-fn next_id(
-    requested: &str,
-    last: Option<StreamId>,
-) -> Result<StreamId, &'static str> {
-    let (ms, seq) = if requested == "*" {
-        (now_ms(), "*")
-    } else {
-        let (ms, seq) = requested.split_once('-').ok_or(INVALID)?;
-        (ms.parse().map_err(|_| INVALID)?, seq)
-    };
-
-    let seq = parse_seq(seq, ms, last)?;
-    let id = StreamId { ms, seq };
-    if id == StreamId::default() {
-        return Err(ZERO);
-    }
-    if last.is_some_and(|last| id <= last) {
-        return Err(TOO_SMALL);
-    }
-    Ok(id)
-}
+use crate::db::{Db, StreamEntry};
+use crate::error::CommandError;
+use crate::resp::Reply;
+use crate::stream_id::StreamId;
+use crate::timeout::Timeout;
 
 pub(super) fn xadd(
     db: &Mutex<Db>,
+    pushed: &Condvar,
     key: String,
     entry_id: &str,
     fields: Vec<(String, String)>,
-) -> Reply {
-    let mut db = db.lock().unwrap();
-
-    let stored = db.entry(key).or_insert_with(|| StoredValue {
-        value: Value::Stream(Vec::new()),
-        expires_at: None,
-    });
-
-    let Value::Stream(entries) = &mut stored.value else {
-        return Reply::Error(
-            "WRONGTYPE",
-            "Operation against a key holding the wrong kind of value",
-        );
-    };
-    let last = entries.last().map(|entry| entry.id);
-    let id = match next_id(&entry_id, last) {
-        Ok(id) => id,
-        Err(message) => return Reply::Error("ERR", message),
-    };
-
-    entries.push(StreamEntry { id, fields });
-
-    Reply::Bulk(format!("{}-{}", id.ms, id.seq))
-}
-
-fn parse_id(id: &str, default_seq: u64) -> Result<StreamId, &'static str> {
-    if id == "-" {
-        return Ok(StreamId::default());
-    }
-    if id == "+" {
-        return Ok(StreamId { ms: u64::MAX, seq: u64::MAX })
-    }
-    let (ms, seq): (&str, u64) = match id.split_once('-') {
-        Some((ms, seq)) => (ms, seq.parse().map_err(|_| INVALID)?),
-        None => (id, default_seq),
-    };
-    let ms: u64 = ms.parse().map_err(|_| INVALID)?;
-    Ok(StreamId { ms, seq })
+) -> Result<Reply, CommandError> {
+    let id =
+        db.lock().unwrap().append_entry(key, entry_id, fields)?;
+    pushed.notify_all();
+    Ok(Reply::Bulk(id.to_string()))
 }
 
 pub(super) fn xrange(
@@ -108,52 +25,108 @@ pub(super) fn xrange(
     key: &str,
     start_id: &str,
     end_id: &str,
-) -> Reply {
+) -> Result<Reply, CommandError> {
     let db = db.lock().unwrap();
 
-    let Some(StoredValue {
-        value: Value::Stream(entries),
-        ..
-    }) = db.get(key)
-    else {
-        return Reply::Error("WRONGTYPE", "");
-    };
+    let entries = db.stream(key)?;
 
-    let start = match parse_id(start_id, 0) {
-        Ok(start) => start,
-        Err(e) => return Reply::Error("ERR", e),
-    };
-
-    let end = match parse_id(end_id, u64::MAX) {
-        Ok(end) => end,
-        Err(e) => return Reply::Error("ERR", e),
-    };
+    let start = StreamId::parse_range_bound(start_id, 0)?;
+    let end = StreamId::parse_range_bound(end_id, u64::MAX)?;
 
     let replies = entries
         .iter()
         .filter(|entry| (start..=end).contains(&entry.id))
-        .map(entry_reply)
+        .map(entry_to_reply)
         .collect();
 
-    Reply::Nested(replies)
+    Ok(Reply::Nested(replies))
 }
 
-fn entry_reply(entry: &StreamEntry) -> Reply {
-    let id = format!("{}-{}", entry.id.ms, entry.id.seq);
+fn entry_to_reply(entry: &StreamEntry) -> Reply {
     let fields = entry
         .fields
         .iter()
         .flat_map(|(name, value)| [name.clone(), value.clone()])
         .collect();
-    Reply::Nested(vec![Reply::Bulk(id), Reply::Array(fields)])
+    Reply::Nested(vec![
+        Reply::Bulk(entry.id.to_string()),
+        Reply::Array(fields),
+    ])
 }
 
 pub(super) fn xread(
     db: &Mutex<Db>,
+    pushed: &Condvar,
+    keys: &Vec<String>,
+    ids: &Vec<String>,
+    timeout_until: Timeout,
+) -> Result<Reply, CommandError> {
+    let mut db = db.lock().unwrap();
+    // resolved before the loop so `$` stays put while we block
+    let parsed_ids = keys
+        .iter()
+        .zip(ids)
+        .map(|(key, id)| parse_xread_id(&db, key, id))
+        .collect::<Result<Vec<_>, _>>()?;
+
+    loop {
+        let streams = read_streams(&db, keys, &parsed_ids)?;
+
+        // if any read is succesful then return and dont wait
+        if !streams.is_empty() {
+            return Ok(Reply::Nested(streams));
+        }
+        db = match timeout_until {
+            Timeout::NoBlock => return Ok(Reply::NullArray),
+            Timeout::Indefinite => pushed.wait(db).unwrap(),
+            Timeout::Until(deadline) => {
+                let Some(remaining) =
+                    deadline.checked_duration_since(Instant::now())
+                else {
+                    return Ok(Reply::NullArray);
+                };
+                pushed.wait_timeout(db, remaining).unwrap().0
+            }
+        }
+    }
+}
+
+/// `$` is the stream's last ID, or `0-0` if the key is missing.
+fn parse_xread_id(
+    db: &Db,
     key: &str,
     id: &str,
-) -> Reply {
+) -> Result<StreamId, CommandError> {
+    if id != "$" {
+        return id.parse();
+    }
+    let entries = db.stream(key)?;
+    match entries.last() {
+        Some(entry) => Ok(entry.id),
+        None => Ok(StreamId::default()),
+    }
+}
 
+fn read_streams(
+    db: &Db,
+    keys: &[String],
+    ids: &[StreamId],
+) -> Result<Vec<Reply>, CommandError> {
+    let mut streams = Vec::new();
 
-    Reply::Nothing
+    for (key, id) in keys.iter().zip(ids) {
+        let replies: Vec<Reply> = db
+            .stream_entries_after(key, *id)?
+            .iter()
+            .map(entry_to_reply)
+            .collect();
+
+        if !replies.is_empty() {
+            streams.push(Reply::Nested(vec![
+                Reply::Bulk(key.to_string()),
+                Reply::Nested(replies),
+            ]));
+        }
+    }
+    Ok(streams)
 }
