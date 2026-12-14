@@ -9,17 +9,51 @@ It's a learning project and not meant for real use.
 
 - Basics: `PING`, `ECHO`, `SET` (with `EX`/`PX`), `GET`, `TYPE`
 - Lists: `RPUSH`, `LPUSH`, `LPOP`, `BLPOP`, `LRANGE`, `LLEN`
-- Streams: `XADD`, `XRANGE`
+- Streams: `XADD`, `XRANGE`, `XREAD` (with `BLOCK` and `$`)
+
+Type command names in capitals. The server rejects `ping`.
 
 ## Running it
 
+You need a recent stable Rust toolchain. CodeCrafters builds the project with 1.96.
+
 ```sh
-cargo run
+cargo run --release
 ```
 
-The server listens on `127.0.0.1:6379`, so you can talk to it with `redis-cli`:
+The server listens on `127.0.0.1:6379`. Stop any local Redis that already uses that
+port, then connect with `redis-cli` from a second terminal:
 
 ```sh
 redis-cli SET greeting hello
 redis-cli GET greeting
 ```
+
+To watch a blocking read, start this in one terminal:
+
+```sh
+redis-cli XREAD BLOCK 0 STREAMS events '$'
+```
+
+and add an entry from another:
+
+```sh
+redis-cli XADD events '*' kind signup
+```
+
+## How it works
+
+The server uses the standard library for networking and threads. Each client gets its
+own thread, and all of them share one database behind a `Mutex`. A `Condvar` wakes
+clients waiting in `BLPOP` or `XREAD`.
+
+| Path | Contents |
+|---|---|
+| `src/main.rs` | TCP listener and client loop |
+| `src/command.rs` | request parsing |
+| `src/commands/` | command handlers |
+| `src/db.rs` | stored values and expiry |
+| `src/resp.rs` | reply encoding |
+
+The server reads up to 512 bytes at a time and treats each read as one command, so
+long or pipelined requests fail.
