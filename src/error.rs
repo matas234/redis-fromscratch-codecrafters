@@ -10,6 +10,10 @@ pub enum CommandError {
     Syntax,
     WrongArgCount,
     NotAnInteger,
+    NestedMultiCalls,
+    ExecBeforeMulti,
+    DiscardBeforeMulti,
+    WatchAfterMulti,
     UnknownCommand(String),
     WrongArguments(String),
 }
@@ -40,6 +44,14 @@ impl fmt::Display for CommandError {
             Self::WrongArgCount => "ERR wrong number of arguments",
             Self::NotAnInteger => {
                 "ERR value is not an integer or out of range"
+            }
+            Self::NestedMultiCalls => {
+                "ERR MULTI calls can not be nested"
+            }
+            Self::DiscardBeforeMulti => "ERR DISCARD without MULTI",
+            Self::ExecBeforeMulti => "ERR EXEC without MULTI",
+            Self::WatchAfterMulti => {
+                "ERR WATCH inside MULTI is not allowed"
             }
             Self::UnknownCommand(unknown_text) => {
                 return write!(f, "ERR unknown {unknown_text}");

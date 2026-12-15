@@ -2,10 +2,10 @@ mod lists;
 mod streams;
 mod strings;
 
-use std::sync::{Condvar, Mutex};
-
+use crate::Store;
 use crate::command::Command;
-use crate::db::{Db, StoredValue, Value};
+use crate::commands::strings::incr;
+use crate::db::{StoredValue, Value};
 use crate::error::CommandError;
 use crate::resp::Reply;
 
@@ -15,56 +15,57 @@ use strings::{get, set};
 
 pub fn execute_command(
     command: Command,
-    db: &Mutex<Db>,
-    pushed: &Condvar,
+    store: &Store,
 ) -> Result<Reply, CommandError> {
     match command {
         Command::Ping => Ok(Reply::Simple("PONG")),
         Command::Echo(word) => Ok(Reply::Bulk(word)),
-        Command::Get(key) => get(db, &key),
+        Command::Get(key) => get(store, &key),
         Command::RPush { key, elements } => {
-            rpush(db, key, elements, pushed)
+            rpush(store, key, elements)
         }
         Command::LPush { key, elements } => {
-            lpush(db, key, elements, pushed)
+            lpush(store, key, elements)
         }
-        Command::LPop { key, number } => lpop(db, &key, number),
+        Command::LPop { key, number } => lpop(store, &key, number),
         Command::LRange { key, start, end } => {
-            lrange(db, &key, start, end)
+            lrange(store, &key, start, end)
         }
-        Command::LLen { key } => llen(db, &key),
+        Command::LLen { key } => llen(store, &key),
         Command::BLPop { key, timeout_until } => {
-            blpop(db, key, timeout_until, pushed)
+            blpop(store, key, timeout_until)
         }
-        Command::Type { key } => type_of(db, &key),
+        Command::Type { key } => type_of(store, &key),
         Command::XRead {
             keys,
             ids,
             timeout_until,
-        } => xread(db, pushed, &keys, &ids, timeout_until),
+        } => xread(store, &keys, &ids, timeout_until),
         Command::XAdd {
             key,
             entry_id,
             fields,
-        } => xadd(db, pushed, key, &entry_id, fields),
+        } => xadd(store, key, &entry_id, fields),
         Command::XRange {
             key,
             start_id,
             end_id,
-        } => xrange(db, &key, &start_id, &end_id),
+        } => xrange(store, &key, &start_id, &end_id),
         Command::Set {
             key,
             value,
             expires_at,
         } => {
             let value = Value::Text(value);
-            set(db, key, StoredValue { value, expires_at })
+            set(store, key, StoredValue { value, expires_at })
         }
+        Command::Incr { key } => incr(store, key),
+        _ => todo!(),
     }
 }
 
-fn type_of(db: &Mutex<Db>, key: &str) -> Result<Reply, CommandError> {
-    let db = db.lock().unwrap();
+fn type_of(store: &Store, key: &str) -> Result<Reply, CommandError> {
+    let db = store.db.lock().unwrap();
     let name = match db.value(key) {
         Some(Value::List(_)) => "list",
         Some(Value::Text(_)) => "string",

@@ -6,7 +6,7 @@ pub enum Reply {
     Nested(Vec<Self>),
     NullBulk,
     NullArray,
-    // Nothing,
+    Error(String), // Nothing,
 }
 
 impl Reply {
@@ -19,6 +19,7 @@ impl Reply {
             Self::Nested(replies) => encode_nested(replies),
             Self::NullBulk => "$-1\r\n".into(),
             Self::NullArray => "*-1\r\n".into(),
+            Self::Error(message) => format!("-{message}\r\n"),
             //  Self::Nothing => String::new(),
         }
     }

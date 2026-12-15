@@ -54,6 +54,18 @@ pub enum Command {
         ids: Vec<String>,
         timeout_until: Timeout,
     },
+    Incr {
+        key: String,
+    },
+    Multi,
+    Exec,
+    Discard,
+    Watch {
+        keys: Vec<String>,
+    },
+    UnWatch {
+        keys: Vec<String>,
+    },
 }
 
 struct Args<I> {
@@ -246,6 +258,34 @@ pub fn parse_command(
                 ids: Vec::from(ids),
                 timeout_until,
             })
+        }
+        "INCR" => {
+            let key = args.next_arg()?.into();
+            Ok(Command::Incr { key })
+        }
+        "MULTI" => Ok(Command::Multi),
+        "EXEC" => Ok(Command::Exec),
+        "DISCARD" => Ok(Command::Discard),
+        "WATCH" => {
+            let mut keys: Vec<String> = Vec::new();
+
+            while let Ok(key) = args.next_arg() {
+                keys.push(key.to_string());
+            }
+            match keys.len() {
+                0 => {
+                    Err(CommandError::WrongArguments("WATCH".into()))
+                }
+                _ => Ok(Command::Watch { keys }),
+            }
+        }
+        "UNWATCH" => {
+            let mut keys: Vec<String> = Vec::new();
+
+            while let Ok(key) = args.next_arg() {
+                keys.push(key.to_string());
+            }
+            Ok(Command::UnWatch { keys })
         }
         unknown_command => {
             Err(CommandError::UnknownCommand(unknown_command.into()))

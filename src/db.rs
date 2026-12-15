@@ -29,9 +29,19 @@ impl FromValue for Stream {
     }
 }
 
+impl FromValue for String {
+    fn from_value(value: &Value) -> Option<&Self> {
+        match value {
+            Value::Text(text) => Some(text),
+            _ => None,
+        }
+    }
+}
+
 #[derive(Default)]
 pub struct Db {
     entries: HashMap<String, StoredValue>,
+    versions: HashMap<String, u64>,
 }
 
 impl Db {
@@ -41,6 +51,18 @@ impl Db {
             return None;
         }
         Some(&stored.value)
+    }
+
+    pub fn expires_at(&self, key: &str) -> Option<Instant> {
+        self.entries.get(key)?.expires_at
+    }
+
+    pub fn version_of(&self, key: &str) -> u64 {
+        self.versions.get(key).copied().unwrap_or(0)
+    }
+
+    pub fn incr_version(&mut self, key: &str) {
+        *self.versions.entry(key.to_string()).or_insert(0) += 1;
     }
 
     /// A missing key is `None`; a key holding another type is an error.

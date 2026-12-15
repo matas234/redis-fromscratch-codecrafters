@@ -1,6 +1,6 @@
-use std::sync::{Condvar, Mutex};
 use std::time::Instant;
 
+use crate::Store;
 use crate::db::{Db, StreamEntry};
 use crate::error::CommandError;
 use crate::resp::Reply;
@@ -8,25 +8,25 @@ use crate::stream_id::StreamId;
 use crate::timeout::Timeout;
 
 pub(super) fn xadd(
-    db: &Mutex<Db>,
-    pushed: &Condvar,
+    store: &Store,
     key: String,
     entry_id: &str,
     fields: Vec<(String, String)>,
 ) -> Result<Reply, CommandError> {
-    let id =
-        db.lock().unwrap().append_entry(key, entry_id, fields)?;
-    pushed.notify_all();
+    let mut db = store.db.lock().unwrap();
+    let id = db.append_entry(key.clone(), entry_id, fields)?;
+    db.incr_version(&key);
+    store.pushed.notify_all();
     Ok(Reply::Bulk(id.to_string()))
 }
 
 pub(super) fn xrange(
-    db: &Mutex<Db>,
+    store: &Store,
     key: &str,
     start_id: &str,
     end_id: &str,
 ) -> Result<Reply, CommandError> {
-    let db = db.lock().unwrap();
+    let db = store.db.lock().unwrap();
 
     let entries = db.stream(key)?;
 
@@ -55,13 +55,12 @@ fn entry_to_reply(entry: &StreamEntry) -> Reply {
 }
 
 pub(super) fn xread(
-    db: &Mutex<Db>,
-    pushed: &Condvar,
+    store: &Store,
     keys: &Vec<String>,
     ids: &Vec<String>,
     timeout_until: Timeout,
 ) -> Result<Reply, CommandError> {
-    let mut db = db.lock().unwrap();
+    let mut db = store.db.lock().unwrap();
     // resolved before the loop so `$` stays put while we block
     let parsed_ids = keys
         .iter()
@@ -78,14 +77,14 @@ pub(super) fn xread(
         }
         db = match timeout_until {
             Timeout::NoBlock => return Ok(Reply::NullArray),
-            Timeout::Indefinite => pushed.wait(db).unwrap(),
+            Timeout::Indefinite => store.pushed.wait(db).unwrap(),
             Timeout::Until(deadline) => {
                 let Some(remaining) =
                     deadline.checked_duration_since(Instant::now())
                 else {
                     return Ok(Reply::NullArray);
                 };
-                pushed.wait_timeout(db, remaining).unwrap().0
+                store.pushed.wait_timeout(db, remaining).unwrap().0
             }
         }
     }

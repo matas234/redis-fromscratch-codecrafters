@@ -10,6 +10,8 @@ It's a learning project and not meant for real use.
 - Basics: `PING`, `ECHO`, `SET` (with `EX`/`PX`), `GET`, `TYPE`
 - Lists: `RPUSH`, `LPUSH`, `LPOP`, `BLPOP`, `LRANGE`, `LLEN`
 - Streams: `XADD`, `XRANGE`, `XREAD` (with `BLOCK` and `$`)
+- Counters: `INCR`
+- Transactions: `MULTI`, `EXEC`, `DISCARD`, `WATCH`, `UNWATCH`
 
 Type command names in capitals. The server rejects `ping`.
 
@@ -21,8 +23,14 @@ You need a recent stable Rust toolchain. CodeCrafters builds the project with 1.
 cargo run --release
 ```
 
-The server listens on `127.0.0.1:6379`. Stop any local Redis that already uses that
-port, then connect with `redis-cli` from a second terminal:
+The server listens on `127.0.0.1:6379`. Pass `--port` to use another port:
+
+```sh
+cargo run --release -- --port 6380
+```
+
+Stop any local Redis that already uses the port, then connect with `redis-cli` from a
+second terminal (add `-p 6380` if you changed the port):
 
 ```sh
 redis-cli SET greeting hello
@@ -52,6 +60,7 @@ clients waiting in `BLPOP` or `XREAD`.
 | `src/main.rs` | TCP listener and client loop |
 | `src/command.rs` | request parsing |
 | `src/commands/` | command handlers |
+| `src/transaction.rs` | `MULTI` queue and `WATCH` versions |
 | `src/db.rs` | stored values and expiry |
 | `src/resp.rs` | reply encoding |
 
