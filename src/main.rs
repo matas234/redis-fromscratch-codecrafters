@@ -8,12 +8,14 @@ mod commands;
 mod db;
 mod error;
 mod resp;
+mod server;
 mod stream_id;
 mod timeout;
 mod transaction;
 
 use client::Client;
 use db::Db;
+use server::Server;
 
 #[derive(Default)]
 pub struct Store {
@@ -21,42 +23,30 @@ pub struct Store {
     pushed: Condvar,
 }
 
-const DEFAULT_PORT: u16 = 6379;
-
-fn parse_post(
-    mut args: impl Iterator<Item = String>,
-) -> Result<u16, String> {
-    while let Some(arg) = args.next() {
-        if arg == "--port" {
-            let value = args.next().ok_or("--port needs a value")?;
-            return value
-                .parse()
-                .map_err(|_| format!("Invalid port: {value}"));
-        }
-    }
-    Ok(DEFAULT_PORT)
-}
-
 fn main() {
     println!("Logs from your program will appear here!");
 
-    let port = parse_post(std::env::args().skip(1)).unwrap_or_else(
-        |message| {
-            eprintln!("{message}");
-            std::process::exit(1);
-        },
-    );
+    let server = Server::from_args(std::env::args().skip(1)).unwrap_or_else(|message| {
+        eprintln!("{message}");
+        std::process::exit(1);
+    });
+    let server = Arc::new(server);
 
-    let listener =
-        TcpListener::bind(format!("127.0.0.1:{port}")).unwrap();
+    let listener = TcpListener::bind(format!("127.0.0.1:{}", server.port())).unwrap();
+
+    if let Err(error) = server.handshake() {
+        eprintln!("{error}");
+        std::process::exit(1);
+    }
+
     let store = Arc::new(Store::default());
 
     for stream in listener.incoming() {
         let store_clone = Arc::clone(&store);
-
+        let server = Arc::clone(&server);
         thread::spawn(move || match stream {
             Ok(stream) => {
-                let mut client = Client::new(stream, store_clone);
+                let mut client = Client::new(stream, store_clone, server);
                 if let Err(conn_err) = client.handle_client() {
                     println!("connection error: {conn_err}");
                 }

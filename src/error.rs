@@ -28,9 +28,7 @@ impl fmt::Display for CommandError {
             Self::InvalidStreamId => {
                 "ERR Invalid stream ID specified as stream command argument"
             }
-            Self::StreamIdZero => {
-                "ERR The ID specified in XADD must be greater than 0-0"
-            }
+            Self::StreamIdZero => "ERR The ID specified in XADD must be greater than 0-0",
             Self::StreamIdTooSmall => {
                 "ERR The ID specified in XADD is equal or smaller than \
                  the target stream top item"
@@ -42,25 +40,16 @@ impl fmt::Display for CommandError {
             // Self::MissingArgument => "ERR wrong number of arguments",
             Self::Syntax => "ERR syntax error",
             Self::WrongArgCount => "ERR wrong number of arguments",
-            Self::NotAnInteger => {
-                "ERR value is not an integer or out of range"
-            }
-            Self::NestedMultiCalls => {
-                "ERR MULTI calls can not be nested"
-            }
+            Self::NotAnInteger => "ERR value is not an integer or out of range",
+            Self::NestedMultiCalls => "ERR MULTI calls can not be nested",
             Self::DiscardBeforeMulti => "ERR DISCARD without MULTI",
             Self::ExecBeforeMulti => "ERR EXEC without MULTI",
-            Self::WatchAfterMulti => {
-                "ERR WATCH inside MULTI is not allowed"
-            }
+            Self::WatchAfterMulti => "ERR WATCH inside MULTI is not allowed",
             Self::UnknownCommand(unknown_text) => {
                 return write!(f, "ERR unknown {unknown_text}");
             }
             Self::WrongArguments(text) => {
-                return write!(
-                    f,
-                    "ERR wrong number of arguments for {text}"
-                );
+                return write!(f, "ERR wrong number of arguments for {text}");
             }
         };
         f.write_str(message)

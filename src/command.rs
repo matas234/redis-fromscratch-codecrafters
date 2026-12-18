@@ -63,8 +63,14 @@ pub enum Command {
     Watch {
         keys: Vec<String>,
     },
-    UnWatch {
-        keys: Vec<String>,
+    UnWatch,
+    Info,
+    ReplConfig {
+        listening_port: u16,
+    },
+    PSync {
+        replicationid: String,
+        offset: i64,
     },
 }
 
@@ -75,9 +81,9 @@ struct Args<I> {
 
 impl<'a, I: Iterator<Item = &'a str>> Args<I> {
     fn next_arg(&mut self) -> Result<&'a str, CommandError> {
-        self.parts.next().ok_or_else(|| {
-            CommandError::WrongArguments(self.command.clone())
-        })
+        self.parts
+            .next()
+            .ok_or_else(|| CommandError::WrongArguments(self.command.clone()))
     }
 }
 
@@ -105,9 +111,7 @@ fn parse_expiry<'a>(
     Err(CommandError::Syntax)
 }
 
-pub fn parse_command(
-    content: &[u8],
-) -> Result<Command, CommandError> {
+pub fn parse_command(content: &[u8]) -> Result<Command, CommandError> {
     let text = String::from_utf8_lossy(content);
 
     let mut parts = text.split("\r\n").skip(2).step_by(2);
@@ -126,8 +130,7 @@ pub fn parse_command(
             let key = args.next_arg()?.into();
             let value = args.next_arg()?.into();
             let expiry = parse_expiry(&mut args.parts)?;
-            let expires_at =
-                expiry.map(|duration| Instant::now() + duration);
+            let expires_at = expiry.map(|duration| Instant::now() + duration);
             Ok(Command::Set {
                 key,
                 value,
@@ -147,10 +150,7 @@ pub fn parse_command(
         "LPOP" => {
             let key = args.next_arg()?.into();
             let number = match args.parts.next() {
-                Some(text) => Some(
-                    text.parse()
-                        .map_err(|_| CommandError::NotAnInteger)?,
-                ),
+                Some(text) => Some(text.parse().map_err(|_| CommandError::NotAnInteger)?),
                 None => None,
             };
             Ok(Command::LPop { key, number })
@@ -169,8 +169,8 @@ pub fn parse_command(
             let key = args.next_arg()?.into();
             let seconds: f64 = next_number(&mut args.parts)?;
 
-            let duration = Duration::try_from_secs_f64(seconds)
-                .map_err(|_| CommandError::Syntax)?;
+            let duration =
+                Duration::try_from_secs_f64(seconds).map_err(|_| CommandError::Syntax)?;
             let timeout_until = Timeout::to_timeout(duration);
             Ok(Command::BLPop { key, timeout_until })
         }
@@ -188,10 +188,7 @@ pub fn parse_command(
             while let Some(field_key) = args.parts.next()
                 && let Some(field_entry) = args.parts.next()
             {
-                fields.push((
-                    field_key.to_string(),
-                    field_entry.to_string(),
-                ));
+                fields.push((field_key.to_string(), field_entry.to_string()));
             }
             Ok(Command::XAdd {
                 key,
@@ -211,31 +208,19 @@ pub fn parse_command(
             })
         }
         "XREAD" => {
-            let timeout_until = match args
-                .next_arg()?
-                .to_ascii_lowercase()
-                .as_str()
-            {
+            let timeout_until = match args.next_arg()?.to_ascii_lowercase().as_str() {
                 "streams" => Timeout::NoBlock,
                 "block" => {
                     let value = args.next_arg()?;
-                    let duration_to_timeout = value
-                        .parse::<u64>()
-                        .map_err(|_| CommandError::Syntax)?;
-                    if !args
-                        .next_arg()?
-                        .eq_ignore_ascii_case("streams")
-                    {
+                    let duration_to_timeout =
+                        value.parse::<u64>().map_err(|_| CommandError::Syntax)?;
+                    if !args.next_arg()?.eq_ignore_ascii_case("streams") {
                         return Err(CommandError::Syntax);
                     }
-                    Timeout::to_timeout(Duration::from_millis(
-                        duration_to_timeout,
-                    ))
+                    Timeout::to_timeout(Duration::from_millis(duration_to_timeout))
                 }
                 _ => {
-                    return Err(CommandError::WrongArguments(
-                        "XREAD".into(),
-                    ));
+                    return Err(CommandError::WrongArguments("XREAD".into()));
                 }
             };
 
@@ -273,22 +258,22 @@ pub fn parse_command(
                 keys.push(key.to_string());
             }
             match keys.len() {
-                0 => {
-                    Err(CommandError::WrongArguments("WATCH".into()))
-                }
+                0 => Err(CommandError::WrongArguments("WATCH".into())),
                 _ => Ok(Command::Watch { keys }),
             }
         }
         "UNWATCH" => {
-            let mut keys: Vec<String> = Vec::new();
-
-            while let Ok(key) = args.next_arg() {
-                keys.push(key.to_string());
+            if args.next_arg().is_ok() {
+                return Err(CommandError::WrongArguments("UNWATCH".to_string()));
             }
-            Ok(Command::UnWatch { keys })
+            Ok(Command::UnWatch)
         }
-        unknown_command => {
-            Err(CommandError::UnknownCommand(unknown_command.into()))
-        }
+        "INFO" => Ok(Command::Info),
+        "REPLCONF" => Ok(Command::ReplConfig { listening_port: 0 }),
+        "PSYNC" => Ok(Command::PSync {
+            replicationid: "?".into(),
+            offset: -1,
+        }),
+        unknown_command => Err(CommandError::UnknownCommand(unknown_command.into())),
     }
 }

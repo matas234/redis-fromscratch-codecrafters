@@ -66,10 +66,7 @@ impl Db {
     }
 
     /// A missing key is `None`; a key holding another type is an error.
-    pub fn get<T: FromValue>(
-        &self,
-        key: &str,
-    ) -> Result<Option<&T>, CommandError> {
+    pub fn get<T: FromValue>(&self, key: &str) -> Result<Option<&T>, CommandError> {
         let Some(value) = self.value(key) else {
             return Ok(None);
         };
@@ -80,10 +77,7 @@ impl Db {
     }
 
     /// A missing key reads as an empty stream.
-    pub fn stream(
-        &self,
-        key: &str,
-    ) -> Result<&[StreamEntry], CommandError> {
+    pub fn stream(&self, key: &str) -> Result<&[StreamEntry], CommandError> {
         Ok(self.get::<Stream>(key)?.map_or(&[], Vec::as_slice))
     }
 
@@ -93,8 +87,7 @@ impl Db {
         after: StreamId,
     ) -> Result<&[StreamEntry], CommandError> {
         let entries = self.stream(key)?;
-        let start =
-            entries.partition_point(|entry| entry.id <= after);
+        let start = entries.partition_point(|entry| entry.id <= after);
         Ok(&entries[start..])
     }
 
@@ -112,11 +105,10 @@ impl Db {
         let last_id = last_entry.map(|entry| entry.id);
 
         let id = StreamId::for_xadd(entry_id, last_id)?;
-        let stored =
-            self.entries.entry(key).or_insert_with(|| StoredValue {
-                value: Value::Stream(Stream::new()),
-                expires_at: None,
-            });
+        let stored = self.entries.entry(key).or_insert_with(|| StoredValue {
+            value: Value::Stream(Stream::new()),
+            expires_at: None,
+        });
         let Value::Stream(entries) = &mut stored.value else {
             return Err(CommandError::WrongType);
         };
@@ -124,30 +116,19 @@ impl Db {
         Ok(id)
     }
 
-    pub fn list_mut(
-        &mut self,
-        key: &str,
-    ) -> Result<Option<&mut Array>, CommandError> {
-        match self
-            .entries
-            .get_mut(key)
-            .map(|stored| &mut stored.value)
-        {
+    pub fn list_mut(&mut self, key: &str) -> Result<Option<&mut Array>, CommandError> {
+        match self.entries.get_mut(key).map(|stored| &mut stored.value) {
             Some(Value::List(list)) => Ok(Some(list)),
             Some(_) => Err(CommandError::WrongType),
             None => Ok(None),
         }
     }
 
-    pub fn list_or_create(
-        &mut self,
-        key: String,
-    ) -> Result<&mut Array, CommandError> {
-        let stored =
-            self.entries.entry(key).or_insert_with(|| StoredValue {
-                value: Value::List(Array::new()),
-                expires_at: None,
-            });
+    pub fn list_or_create(&mut self, key: String) -> Result<&mut Array, CommandError> {
+        let stored = self.entries.entry(key).or_insert_with(|| StoredValue {
+            value: Value::List(Array::new()),
+            expires_at: None,
+        });
         match &mut stored.value {
             Value::List(list) => Ok(list),
             _ => Err(CommandError::WrongType),

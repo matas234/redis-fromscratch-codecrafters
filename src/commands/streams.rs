@@ -79,8 +79,7 @@ pub(super) fn xread(
             Timeout::NoBlock => return Ok(Reply::NullArray),
             Timeout::Indefinite => store.pushed.wait(db).unwrap(),
             Timeout::Until(deadline) => {
-                let Some(remaining) =
-                    deadline.checked_duration_since(Instant::now())
+                let Some(remaining) = deadline.checked_duration_since(Instant::now())
                 else {
                     return Ok(Reply::NullArray);
                 };
@@ -91,11 +90,7 @@ pub(super) fn xread(
 }
 
 /// `$` is the stream's last ID, or `0-0` if the key is missing.
-fn parse_xread_id(
-    db: &Db,
-    key: &str,
-    id: &str,
-) -> Result<StreamId, CommandError> {
+fn parse_xread_id(db: &Db, key: &str, id: &str) -> Result<StreamId, CommandError> {
     if id != "$" {
         return id.parse();
     }

@@ -71,10 +71,7 @@ pub(super) fn lrange(
     Ok(Reply::Array(list.range(start..=end).cloned().collect()))
 }
 
-pub(super) fn llen(
-    store: &Store,
-    key: &str,
-) -> Result<Reply, CommandError> {
+pub(super) fn llen(store: &Store, key: &str) -> Result<Reply, CommandError> {
     let db = store.db.lock().unwrap();
 
     let length = match db.get::<Array>(key)? {
@@ -110,10 +107,7 @@ pub(super) fn lpop(
     Ok(Reply::Array(popped))
 }
 
-fn pop_first(
-    db: &mut Db,
-    key: &str,
-) -> Result<Option<String>, CommandError> {
+fn pop_first(db: &mut Db, key: &str) -> Result<Option<String>, CommandError> {
     let popped = db.list_mut(key)?.and_then(Array::pop_front);
     if popped.is_some() {
         db.incr_version(key);
@@ -135,8 +129,7 @@ pub(super) fn blpop(
             Timeout::NoBlock => return Ok(Reply::NullArray),
             Timeout::Indefinite => store.pushed.wait(guard).unwrap(),
             Timeout::Until(deadline) => {
-                let Some(remaining) =
-                    deadline.checked_duration_since(Instant::now())
+                let Some(remaining) = deadline.checked_duration_since(Instant::now())
                 else {
                     return Ok(Reply::NullArray);
                 };

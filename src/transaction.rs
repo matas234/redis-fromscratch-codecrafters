@@ -1,5 +1,4 @@
 use std::collections::HashMap;
-use std::default;
 
 use crate::Store;
 use crate::command::Command;
@@ -38,25 +37,21 @@ impl Transaction {
             .any(|key| self.versions_differ(store, key))
     }
 
-    pub fn start_transaction(
-        &mut self,
-    ) -> Result<Reply, CommandError> {
+    pub fn start_transaction(&mut self) -> Result<Reply, CommandError> {
         // todo: check redis handling of this
         if self.is_in_multi() {
             return Err(CommandError::NestedMultiCalls);
         }
         self.queue = Some(Vec::new());
-        Ok(Reply::Simple("OK"))
+        Ok(Reply::Simple("OK".to_string()))
     }
 
-    pub fn discard_transaction(
-        &mut self,
-    ) -> Result<Reply, CommandError> {
+    pub fn discard_transaction(&mut self) -> Result<Reply, CommandError> {
         if !self.is_in_multi() {
             return Err(CommandError::DiscardBeforeMulti);
         }
         self.reset_client();
-        Ok(Reply::Simple("OK"))
+        Ok(Reply::Simple("OK".to_string()))
     }
 
     pub fn watch_transaction(
@@ -71,20 +66,12 @@ impl Transaction {
             let db_version = self.get_db_version(store, key);
             self.set_version(key, db_version);
         }
-        Ok(Reply::Simple("OK"))
+        Ok(Reply::Simple("OK".to_string()))
     }
 
-    pub fn unwatch_transaction(
-        &mut self,
-        keys: &Vec<String>,
-    ) -> Result<Reply, CommandError> {
+    pub fn unwatch_transaction(&mut self) -> Result<Reply, CommandError> {
         self.watched.clear();
-        Ok(Reply::Simple("OK"))
-
-        // for key in keys {
-        //     self.watched.remove(key);
-        // }
-        // Ok(Reply::Simple("OK"))
+        Ok(Reply::Simple("OK".to_string()))
     }
 
     // returns owned queue  (.take resets the original to None)

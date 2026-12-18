@@ -3,10 +3,7 @@ use crate::db::{StoredValue, Value};
 use crate::error::CommandError;
 use crate::resp::Reply;
 
-pub(super) fn get(
-    store: &Store,
-    key: &str,
-) -> Result<Reply, CommandError> {
+pub(super) fn get(store: &Store, key: &str) -> Result<Reply, CommandError> {
     let db = store.db.lock().unwrap();
     match db.value(key) {
         Some(value) => to_reply(value),
@@ -17,9 +14,7 @@ pub(super) fn get(
 fn to_reply(value: &Value) -> Result<Reply, CommandError> {
     match value {
         Value::Text(text) => Ok(Reply::Bulk(text.clone())),
-        Value::List(list) => {
-            Ok(Reply::Array(list.iter().cloned().collect()))
-        }
+        Value::List(list) => Ok(Reply::Array(list.iter().cloned().collect())),
         Value::Stream(_) => Err(CommandError::WrongType),
     }
 }
@@ -32,18 +27,13 @@ pub(super) fn set(
     let mut db = store.db.lock().unwrap();
     db.incr_version(&key);
     db.insert(key, entry);
-    Ok(Reply::Simple("OK"))
+    Ok(Reply::Simple("OK".to_string()))
 }
 
-pub(super) fn incr(
-    store: &Store,
-    key: String,
-) -> Result<Reply, CommandError> {
+pub(super) fn incr(store: &Store, key: String) -> Result<Reply, CommandError> {
     let mut db = store.db.lock().unwrap();
     let value: i64 = match db.get::<String>(&key)? {
-        Some(text) => {
-            text.parse().map_err(|_| CommandError::NotAnInteger)?
-        }
+        Some(text) => text.parse().map_err(|_| CommandError::NotAnInteger)?,
         None => 0,
     };
     let incr_to_store = StoredValue {
