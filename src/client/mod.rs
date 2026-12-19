@@ -12,7 +12,7 @@ use std::net::TcpStream;
 use std::sync::Arc;
 
 use crate::Store;
-use crate::command::parse_command;
+use crate::command::{command_length, parse_command};
 use crate::error::CommandError;
 use crate::resp::Reply;
 use crate::server::Server;
@@ -23,6 +23,7 @@ pub struct Client {
     store: Arc<Store>,
     server: Arc<Server>,
     buffer: [u8; 512],
+    pending: Vec<u8>,
     transaction: Transaction,
     is_master_connection: bool,
 }
@@ -39,6 +40,7 @@ impl Client {
             store,
             server,
             buffer: [0; 512],
+            pending: Vec::new(),
             transaction: Transaction::default(),
             is_master_connection,
         }
@@ -53,7 +55,11 @@ impl Client {
                 // client disconnected
                 return Ok(());
             }
-            self.respond(self.buffer[..bytes_read].to_vec())?;
+            self.pending.extend_from_slice(&self.buffer[..bytes_read]);
+            while let Some(length) = command_length(&self.pending) {
+                let input = self.pending.drain(..length).collect();
+                self.respond(input)?;
+            }
         }
     }
 

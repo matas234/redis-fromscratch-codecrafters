@@ -66,7 +66,7 @@ pub enum Command {
     UnWatch,
     Info,
     ReplConfig {
-        listening_port: u16,
+        ack: bool,
     },
     PSync {
         replicationid: String,
@@ -138,6 +138,24 @@ fn parse_expiry<'a>(
     Err(CommandError::Syntax)
 }
 
+/// For `$3\r\nSET\r\n`, returns 3 and the position of the `S`.
+fn read_header(bytes: &[u8], start: usize) -> Option<(usize, usize)> {
+    let rest = bytes.get(start..)?;
+    let line_end = rest.windows(2).position(|pair| pair == b"\r\n")?;
+    let digits = std::str::from_utf8(rest.get(1..line_end)?).ok()?;
+    Some((digits.parse().ok()?, start + line_end + 2))
+}
+
+/// Size of the first command in bytes, or `None` if it hasn't fully arrived.
+pub fn command_length(bytes: &[u8]) -> Option<usize> {
+    let (argument_count, mut end) = read_header(bytes, 0)?;
+    for _ in 0..argument_count {
+        let (length, start) = read_header(bytes, end)?;
+        end = start + length + 2;
+    }
+    (end <= bytes.len()).then_some(end)
+}
+
 pub fn parse_command(content: &[u8]) -> Result<Command, CommandError> {
     let text = String::from_utf8_lossy(content);
 
@@ -177,7 +195,9 @@ pub fn parse_command(content: &[u8]) -> Result<Command, CommandError> {
         "LPOP" => {
             let key = args.next_arg()?.into();
             let number = match args.parts.next() {
-                Some(text) => Some(text.parse().map_err(|_| CommandError::NotAnInteger)?),
+                Some(text) => {
+                    Some(text.parse().map_err(|_| CommandError::NotAnInteger)?)
+                }
                 None => None,
             };
             Ok(Command::LPop { key, number })
@@ -196,8 +216,8 @@ pub fn parse_command(content: &[u8]) -> Result<Command, CommandError> {
             let key = args.next_arg()?.into();
             let seconds: f64 = next_number(&mut args.parts)?;
 
-            let duration =
-                Duration::try_from_secs_f64(seconds).map_err(|_| CommandError::Syntax)?;
+            let duration = Duration::try_from_secs_f64(seconds)
+                .map_err(|_| CommandError::Syntax)?;
             let timeout_until = Timeout::to_timeout(duration);
             Ok(Command::BLPop { key, timeout_until })
         }
@@ -235,21 +255,27 @@ pub fn parse_command(content: &[u8]) -> Result<Command, CommandError> {
             })
         }
         "XREAD" => {
-            let timeout_until = match args.next_arg()?.to_ascii_lowercase().as_str() {
-                "streams" => Timeout::NoBlock,
-                "block" => {
-                    let value = args.next_arg()?;
-                    let duration_to_timeout =
-                        value.parse::<u64>().map_err(|_| CommandError::Syntax)?;
-                    if !args.next_arg()?.eq_ignore_ascii_case("streams") {
-                        return Err(CommandError::Syntax);
+            let timeout_until =
+                match args.next_arg()?.to_ascii_lowercase().as_str() {
+                    "streams" => Timeout::NoBlock,
+                    "block" => {
+                        let value = args.next_arg()?;
+                        let duration_to_timeout = value
+                            .parse::<u64>()
+                            .map_err(|_| CommandError::Syntax)?;
+                        if !args.next_arg()?.eq_ignore_ascii_case("streams") {
+                            return Err(CommandError::Syntax);
+                        }
+                        Timeout::to_timeout(Duration::from_millis(
+                            duration_to_timeout,
+                        ))
                     }
-                    Timeout::to_timeout(Duration::from_millis(duration_to_timeout))
-                }
-                _ => {
-                    return Err(CommandError::WrongArguments("XREAD".into()));
-                }
-            };
+                    _ => {
+                        return Err(CommandError::WrongArguments(
+                            "XREAD".into(),
+                        ));
+                    }
+                };
 
             let mut keys_ids: Vec<String> = Vec::new();
 
@@ -291,16 +317,26 @@ pub fn parse_command(content: &[u8]) -> Result<Command, CommandError> {
         }
         "UNWATCH" => {
             if args.next_arg().is_ok() {
-                return Err(CommandError::WrongArguments("UNWATCH".to_string()));
+                return Err(CommandError::WrongArguments(
+                    "UNWATCH".to_string(),
+                ));
             }
             Ok(Command::UnWatch)
         }
         "INFO" => Ok(Command::Info),
-        "REPLCONF" => Ok(Command::ReplConfig { listening_port: 0 }),
+        "REPLCONF" => {
+            let mut is_ack = false;
+            if let Ok(text) = args.next_arg() {
+                is_ack = text == "GETACK";
+            }
+            Ok(Command::ReplConfig { ack: is_ack })
+        }
         "PSYNC" => Ok(Command::PSync {
             replicationid: "?".into(),
             offset: -1,
         }),
-        unknown_command => Err(CommandError::UnknownCommand(unknown_command.into())),
+        unknown_command => {
+            Err(CommandError::UnknownCommand(unknown_command.into()))
+        }
     }
 }

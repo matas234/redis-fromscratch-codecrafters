@@ -1,6 +1,5 @@
 use std::{fmt, io};
 
-
 pub enum HandshakeError {
     Io(io::Error),
     Timeout(&'static str),

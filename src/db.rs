@@ -66,7 +66,10 @@ impl Db {
     }
 
     /// A missing key is `None`; a key holding another type is an error.
-    pub fn get<T: FromValue>(&self, key: &str) -> Result<Option<&T>, CommandError> {
+    pub fn get<T: FromValue>(
+        &self,
+        key: &str,
+    ) -> Result<Option<&T>, CommandError> {
         let Some(value) = self.value(key) else {
             return Ok(None);
         };
@@ -116,7 +119,10 @@ impl Db {
         Ok(id)
     }
 
-    pub fn list_mut(&mut self, key: &str) -> Result<Option<&mut Array>, CommandError> {
+    pub fn list_mut(
+        &mut self,
+        key: &str,
+    ) -> Result<Option<&mut Array>, CommandError> {
         match self.entries.get_mut(key).map(|stored| &mut stored.value) {
             Some(Value::List(list)) => Ok(Some(list)),
             Some(_) => Err(CommandError::WrongType),
@@ -124,7 +130,10 @@ impl Db {
         }
     }
 
-    pub fn list_or_create(&mut self, key: String) -> Result<&mut Array, CommandError> {
+    pub fn list_or_create(
+        &mut self,
+        key: String,
+    ) -> Result<&mut Array, CommandError> {
         let stored = self.entries.entry(key).or_insert_with(|| StoredValue {
             value: Value::List(Array::new()),
             expires_at: None,

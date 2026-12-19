@@ -24,13 +24,15 @@ pub struct Store {
 fn main() {
     println!("Logs from your program will appear here!");
 
-    let server = Server::from_args(std::env::args().skip(1)).unwrap_or_else(|message| {
-        eprintln!("{message}");
-        std::process::exit(1);
-    });
+    let server =
+        Server::from_args(std::env::args().skip(1)).unwrap_or_else(|message| {
+            eprintln!("{message}");
+            std::process::exit(1);
+        });
     let server = Arc::new(server);
 
-    let listener = TcpListener::bind(format!("127.0.0.1:{}", server.port())).unwrap();
+    let listener =
+        TcpListener::bind(format!("127.0.0.1:{}", server.port())).unwrap();
 
     let master_stream = server.handshake().unwrap_or_else(|error| {
         eprintln!("{error}");
@@ -55,7 +57,8 @@ fn main() {
         let server = Arc::clone(&server);
         thread::spawn(move || match stream {
             Ok(stream) => {
-                let mut client = Client::new(stream, store_clone, server, false);
+                let mut client =
+                    Client::new(stream, store_clone, server, false);
                 if let Err(conn_err) = client.handle_client() {
                     println!("connection error: {conn_err}");
                 }

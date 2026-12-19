@@ -16,7 +16,10 @@ impl StreamId {
     };
 
     /// Takes `*`, `5-*` or `5-3` and rejects IDs not above `last`.
-    pub fn for_xadd(requested: &str, last: Option<Self>) -> Result<Self, CommandError> {
+    pub fn for_xadd(
+        requested: &str,
+        last: Option<Self>,
+    ) -> Result<Self, CommandError> {
         let id = Self::from_request(requested, last)?;
         if id == Self::default() {
             return Err(CommandError::StreamIdZero);
@@ -27,7 +30,10 @@ impl StreamId {
         Ok(id)
     }
 
-    fn from_request(requested: &str, last: Option<Self>) -> Result<Self, CommandError> {
+    fn from_request(
+        requested: &str,
+        last: Option<Self>,
+    ) -> Result<Self, CommandError> {
         if requested == "*" {
             let ms = now_ms();
             return Ok(Self {
@@ -47,7 +53,10 @@ impl StreamId {
     }
 
     /// Like `parse`, but also takes `-` and `+`.
-    pub fn parse_range_bound(id: &str, default_seq: u64) -> Result<Self, CommandError> {
+    pub fn parse_range_bound(
+        id: &str,
+        default_seq: u64,
+    ) -> Result<Self, CommandError> {
         match id {
             "-" => Ok(Self::default()),
             "+" => Ok(Self::MAX),
@@ -55,7 +64,10 @@ impl StreamId {
         }
     }
 
-    fn parse_with_default(id: &str, default_seq: u64) -> Result<Self, CommandError> {
+    fn parse_with_default(
+        id: &str,
+        default_seq: u64,
+    ) -> Result<Self, CommandError> {
         let (ms, seq) = match id.split_once('-') {
             Some((ms, seq)) => (ms, parse_id_part(seq)?),
             None => (id, default_seq),

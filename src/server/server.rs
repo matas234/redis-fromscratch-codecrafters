@@ -1,9 +1,11 @@
-use crate::resp::Reply;
 use super::connected_replicas::ConnectedReplicas;
+use crate::resp::Reply;
 
 use super::handshake_error::HandshakeError;
 use std::{
-    io::{self, BufRead, BufReader, Write}, net::TcpStream, time::Duration,
+    io::{self, BufRead, BufReader, Read, Write},
+    net::TcpStream,
+    time::Duration,
 };
 
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(5);
@@ -23,7 +25,9 @@ impl Default for Server {
         Self {
             port: DEFAULT_PORT,
             replica_of: None,
-            master_replid: String::from("8371b4fb1155b71f4a04d3e1bc3e18c4a990aeeb"),
+            master_replid: String::from(
+                "8371b4fb1155b71f4a04d3e1bc3e18c4a990aeeb",
+            ),
             master_repl_offset: String::from("0"),
             connected_replicas: ConnectedReplicas::default(),
         }
@@ -32,7 +36,9 @@ impl Default for Server {
 
 impl Server {
     pub fn propogate(&self, bytes: &[u8]) {
-        if !self.is_master() { return; }
+        if !self.is_master() {
+            return;
+        }
         self.connected_replicas.propogate(bytes);
     }
 
@@ -81,16 +87,43 @@ impl Server {
         let to_receive = Reply::Simple("OK".to_string()).encode();
         self.send_and_receive(master_stream, &to_send, &to_receive)?;
 
-        let to_send =
-            Reply::Array(vec!["REPLCONF".into(), "capa".into(), "psync2".into()])
-                .encode();
+        let to_send = Reply::Array(vec![
+            "REPLCONF".into(),
+            "capa".into(),
+            "psync2".into(),
+        ])
+        .encode();
         let to_receive = Reply::Simple("OK".to_string()).encode();
         self.send_and_receive(master_stream, &to_send, &to_receive)?;
 
         let to_send =
-            Reply::Array(vec!["PSYNC".into(), "?".into(), "-1".into()]).encode();
+            Reply::Array(vec!["PSYNC".into(), "?".into(), "-1".into()])
+                .encode();
         master_stream.write_all(&to_send)?;
 
+        self.skip_full_resync(master_stream)
+    }
+
+    fn skip_full_resync(
+        &self,
+        master_stream: &mut TcpStream,
+    ) -> Result<(), HandshakeError> {
+        // One byte at a time, so it can't swallow the commands that follow.
+        let mut reader = BufReader::with_capacity(1, master_stream);
+        let mut line = String::new();
+        reader.read_line(&mut line)?;
+        line.clear();
+        reader.read_line(&mut line)?;
+
+        let digits = line.trim_start_matches('$').trim_end();
+        let Ok(length) = digits.parse::<usize>() else {
+            return Err(HandshakeError::UnexpectedReply {
+                step: "rdb",
+                got: line,
+            });
+        };
+        let mut rdb = vec![0; length];
+        reader.read_exact(&mut rdb)?;
         Ok(())
     }
 
@@ -142,7 +175,9 @@ impl Server {
         }
     }
 
-    pub fn from_args(mut args: impl Iterator<Item = String>) -> Result<Self, String> {
+    pub fn from_args(
+        mut args: impl Iterator<Item = String>,
+    ) -> Result<Self, String> {
         let mut server = Self::default();
         while let Some(arg) = args.next() {
             match arg.to_ascii_lowercase().as_str() {
@@ -153,7 +188,8 @@ impl Server {
                         .map_err(|_| format!("invalid port: {value}"))?;
                 }
                 "--replicaof" => {
-                    let value = args.next().ok_or("--replicaof needs a value")?;
+                    let value =
+                        args.next().ok_or("--replicaof needs a value")?;
                     server.replica_of = Some(Self::parse_replicaof(&value)?);
                 }
                 _ => return Err(format!("unknown argument: {arg}")),

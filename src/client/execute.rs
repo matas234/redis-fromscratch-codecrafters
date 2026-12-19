@@ -48,7 +48,7 @@ impl Client {
             Command::Watch { keys } =>                     self.watch(&keys),
             Command::UnWatch =>                            self.unwatch(),
             Command::Info =>                               self.info(),
-            Command::ReplConfig { .. } =>                  self.replconf(),
+            Command::ReplConfig { ack } =>                 self.replconf(ack),
             Command::PSync { .. } =>                       self.psync(),
         }
     }
