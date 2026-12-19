@@ -50,6 +50,7 @@ impl Client {
             Command::Info =>                               self.info(),
             Command::ReplConfig { ack } =>                 self.replconf(ack),
             Command::PSync { .. } =>                       self.psync(),
+            Command::Wait { num_replicas, timeout } =>     self.wait(num_replicas, timeout),
         }
     }
 }

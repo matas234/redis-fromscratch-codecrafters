@@ -72,6 +72,10 @@ pub enum Command {
         replicationid: String,
         offset: i64,
     },
+    Wait {
+        num_replicas: u64,
+        timeout: Duration,
+    },
 }
 
 impl Command {
@@ -335,6 +339,12 @@ pub fn parse_command(content: &[u8]) -> Result<Command, CommandError> {
             replicationid: "?".into(),
             offset: -1,
         }),
+        "WAIT" => {
+            let num_replicas = next_number(&mut args.parts)?;
+            let timeout = next_number(&mut args.parts)?;
+
+            Ok(Command::Wait { num_replicas, timeout: Duration::from_millis(timeout) })
+        }
         unknown_command => {
             Err(CommandError::UnknownCommand(unknown_command.into()))
         }

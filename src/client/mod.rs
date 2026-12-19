@@ -9,6 +9,7 @@ mod transaction;
 use std::io;
 use std::io::{Read, Write};
 use std::net::TcpStream;
+use std::ops::Deref;
 use std::sync::Arc;
 
 use crate::Store;
@@ -57,8 +58,15 @@ impl Client {
             }
             self.pending.extend_from_slice(&self.buffer[..bytes_read]);
             while let Some(length) = command_length(&self.pending) {
-                let input = self.pending.drain(..length).collect();
-                self.respond(input)?;
+                let input: Vec<u8> = self.pending.drain(..length).collect();
+                let result = parse_command(&input)
+                    .and_then(|command| self.run_command(command, input));
+
+                if result.is_ok() {
+                    self.server.incr_master_repl_offset(length as u64);
+                }
+
+                self.report_error(result)?;
             }
         }
     }
@@ -66,13 +74,6 @@ impl Client {
     fn read_bytes(&mut self) -> io::Result<usize> {
         self.stream.read(&mut self.buffer)
     }
-
-    fn respond(&mut self, input: Vec<u8>) -> io::Result<()> {
-        let result = parse_command(&input)
-            .and_then(|command| self.run_command(command, input));
-        self.report_error(result)
-    }
-
     fn report_error(
         &mut self,
         result: Result<(), CommandError>,
