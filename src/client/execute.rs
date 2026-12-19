@@ -16,7 +16,7 @@ impl Client {
         // Io means the data changed but the reply failed, so still propagate.
         let was_applied = matches!(result, Ok(()) | Err(CommandError::Io(_)));
         if is_write && was_applied {
-            self.server.propogate(&input);
+            self.server.propagate(&input);
         }
         result
     }
@@ -48,9 +48,11 @@ impl Client {
             Command::Watch { keys } =>                     self.watch(&keys),
             Command::UnWatch =>                            self.unwatch(),
             Command::Info =>                               self.info(),
-            Command::ReplConfig { ack } =>                 self.replconf(ack),
-            Command::PSync { .. } =>                       self.psync(),
-            Command::Wait { num_replicas, timeout } =>     self.wait(num_replicas, timeout),
+            Command::PSync { replicationid, offset } =>    self.psync(),
+            Command::ReplConfig =>                         self.replconf(),
+            Command::ReplConfigGetAck =>                   self.get_ack(),
+            Command::ReplConfigAck { offset } =>           self.record_ack(offset),
+            Command::Wait { num_replicas, timeout } =>     self.wait(num_replicas, timeout),    
         }
     }
 }

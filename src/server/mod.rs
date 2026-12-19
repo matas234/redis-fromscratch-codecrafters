@@ -1,5 +1,5 @@
-mod connected_replicas;
 mod handshake_error;
+mod replication;
 mod server;
 
 pub use server::Server;

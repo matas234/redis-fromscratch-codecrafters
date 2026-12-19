@@ -62,8 +62,8 @@ impl Client {
                 let result = parse_command(&input)
                     .and_then(|command| self.run_command(command, input));
 
-                if result.is_ok() {
-                    self.server.incr_master_repl_offset(length as u64);
+                if self.is_master_connection && result.is_ok() {
+                    self.server.replication.record_processed(length as u64);
                 }
 
                 self.report_error(result)?;

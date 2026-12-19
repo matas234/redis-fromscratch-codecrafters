@@ -65,8 +65,10 @@ pub enum Command {
     },
     UnWatch,
     Info,
-    ReplConfig {
-        ack: bool,
+    ReplConfig,
+    ReplConfigGetAck,
+    ReplConfigAck {
+        offset: u64,
     },
     PSync {
         replicationid: String,
@@ -329,11 +331,15 @@ pub fn parse_command(content: &[u8]) -> Result<Command, CommandError> {
         }
         "INFO" => Ok(Command::Info),
         "REPLCONF" => {
-            let mut is_ack = false;
-            if let Ok(text) = args.next_arg() {
-                is_ack = text == "GETACK";
+            let option = args.next_arg()?;
+            if option.eq_ignore_ascii_case("GETACK") {
+                return Ok(Command::ReplConfigGetAck);
             }
-            Ok(Command::ReplConfig { ack: is_ack })
+            if option.eq_ignore_ascii_case("ACK") {
+                let offset = next_number(&mut args.parts)?;
+                return Ok(Command::ReplConfigAck { offset });
+            }
+            Ok(Command::ReplConfig)
         }
         "PSYNC" => Ok(Command::PSync {
             replicationid: "?".into(),
@@ -343,7 +349,10 @@ pub fn parse_command(content: &[u8]) -> Result<Command, CommandError> {
             let num_replicas = next_number(&mut args.parts)?;
             let timeout = next_number(&mut args.parts)?;
 
-            Ok(Command::Wait { num_replicas, timeout: Duration::from_millis(timeout) })
+            Ok(Command::Wait {
+                num_replicas,
+                timeout: Duration::from_millis(timeout),
+            })
         }
         unknown_command => {
             Err(CommandError::UnknownCommand(unknown_command.into()))

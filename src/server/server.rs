@@ -1,11 +1,9 @@
-use super::connected_replicas::ConnectedReplicas;
+use super::replication::Replication;
 use crate::resp::Reply;
-
-use std::sync::atomic::{AtomicU64, Ordering};
 
 use super::handshake_error::HandshakeError;
 use std::{
-    io::{self, BufRead, BufReader, Read, Write},
+    io::{BufRead, BufReader, Read, Write},
     net::TcpStream,
     time::Duration,
 };
@@ -16,8 +14,7 @@ pub struct Server {
     port: u16,
     replica_of: Option<String>,
     master_replid: String,
-    master_repl_offset: AtomicU64,
-    connected_replicas: ConnectedReplicas,
+    pub replication: Replication,
 }
 
 const DEFAULT_PORT: u16 = 6379;
@@ -30,31 +27,17 @@ impl Default for Server {
             master_replid: String::from(
                 "8371b4fb1155b71f4a04d3e1bc3e18c4a990aeeb",
             ),
-            master_repl_offset: AtomicU64::new(0),
-            connected_replicas: ConnectedReplicas::default(),
+            replication: Replication::default(),
         }
     }
 }
 
 impl Server {
-    pub fn incr_master_repl_offset(&self, bytes_executed: u64) {
-        self.master_repl_offset
-            .fetch_add(bytes_executed, Ordering::Relaxed);
-    }
-
-    pub fn propogate(&self, bytes: &[u8]) {
-        if !self.is_master() {
-            return;
+    // A replica runs the master's writes too, but has nobody to send them to.
+    pub fn propagate(&self, bytes: &[u8]) {
+        if self.is_master() {
+            self.replication.propagate(bytes);
         }
-        self.connected_replicas.propogate(bytes);
-    }
-
-    pub fn add_connected_replica(
-        &self,
-        stream: &TcpStream,
-        full_resync: &[u8],
-    ) -> io::Result<()> {
-        self.connected_replicas.register(stream, full_resync)
     }
 
     pub fn is_master(&self) -> bool {
@@ -161,7 +144,7 @@ impl Server {
     pub fn replication_info(&self) -> String {
         [
             format!("role:{}", self.role()),
-            format!("master_repl_offset:{}", self.master_repl_offset()),
+            format!("master_repl_offset:{}", self.replication.offset()),
             format!("master_replid:{}", self.master_replid),
         ]
         .join("\r\n")
@@ -173,10 +156,6 @@ impl Server {
 
     pub fn master_replid(&self) -> String {
         self.master_replid.clone()
-    }
-
-    pub fn master_repl_offset(&self) -> u64 {
-        self.master_repl_offset.load(Ordering::Relaxed)
     }
 
     pub const fn role(&self) -> &str {
