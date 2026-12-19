@@ -12,6 +12,7 @@ It's a learning project and not meant for real use.
 - Streams: `XADD`, `XRANGE`, `XREAD` (with `BLOCK` and `$`)
 - Counters: `INCR`
 - Server: `INFO` (replication section)
+- Replication: `REPLCONF`, `PSYNC`, `WAIT`
 - Transactions: `MULTI`, `EXEC`, `DISCARD`, `WATCH`, `UNWATCH`
 
 Type command names in capitals. The server rejects `ping`.
@@ -38,13 +39,15 @@ redis-cli SET greeting hello
 redis-cli GET greeting
 ```
 
-To start a replica, point it at a running master. It connects and runs the first
-steps of the replication handshake (`PING`, `REPLCONF`, `PSYNC`). It doesn't copy
-data yet.
+To start a replica, point it at a running master:
 
 ```sh
 cargo run --release -- --port 6380 --replicaof "127.0.0.1 6379"
 ```
+
+The replica does the handshake, then applies the writes the master sends it. It
+doesn't load the master's existing data, and writes made by `BLPOP` aren't passed on.
+On the master, `WAIT 1 500` waits up to 500 ms for one replica to confirm the writes.
 
 To watch a blocking read, start this in one terminal:
 
@@ -67,13 +70,11 @@ clients waiting in `BLPOP` or `XREAD`.
 | Path | Contents |
 |---|---|
 | `src/main.rs` | TCP listener and client threads |
-| `src/server/` | startup arguments and replica handshake |
-| `src/client.rs` | per-connection request loop |
+| `src/server/` | startup arguments, replica handshake and replication state |
+| `src/client/` | per-connection request loop and command handlers |
 | `src/command.rs` | request parsing |
-| `src/commands/` | command handlers |
-| `src/transaction.rs` | `MULTI` queue and `WATCH` versions |
 | `src/db.rs` | stored values and expiry |
 | `src/resp.rs` | reply encoding |
 
-The server reads up to 512 bytes at a time and treats each read as one command, so
-long or pipelined requests fail.
+Each connection buffers what it reads until a whole command has arrived, so long and
+pipelined requests work.

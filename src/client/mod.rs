@@ -9,7 +9,6 @@ mod transaction;
 use std::io;
 use std::io::{Read, Write};
 use std::net::TcpStream;
-use std::ops::Deref;
 use std::sync::Arc;
 
 use crate::Store;
