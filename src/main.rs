@@ -4,14 +4,12 @@ use std::thread;
 
 mod client;
 mod command;
-mod commands;
 mod db;
 mod error;
 mod resp;
 mod server;
 mod stream_id;
 mod timeout;
-mod transaction;
 
 use client::Client;
 use db::Db;
@@ -34,19 +32,30 @@ fn main() {
 
     let listener = TcpListener::bind(format!("127.0.0.1:{}", server.port())).unwrap();
 
-    if let Err(error) = server.handshake() {
+    let master_stream = server.handshake().unwrap_or_else(|error| {
         eprintln!("{error}");
         std::process::exit(1);
-    }
+    });
 
     let store = Arc::new(Store::default());
+
+    if let Some(stream) = master_stream {
+        let store = Arc::clone(&store);
+        let server = Arc::clone(&server);
+        thread::spawn(move || {
+            let mut master = Client::new(stream, store, server, true);
+            if let Err(error) = master.handle_client() {
+                println!("master connection error: {error}");
+            }
+        });
+    }
 
     for stream in listener.incoming() {
         let store_clone = Arc::clone(&store);
         let server = Arc::clone(&server);
         thread::spawn(move || match stream {
             Ok(stream) => {
-                let mut client = Client::new(stream, store_clone, server);
+                let mut client = Client::new(stream, store_clone, server, false);
                 if let Err(conn_err) = client.handle_client() {
                     println!("connection error: {conn_err}");
                 }

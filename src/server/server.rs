@@ -48,16 +48,20 @@ impl Server {
         self.replica_of.is_none()
     }
 
-    pub fn handshake(&self) -> Result<(), HandshakeError> {
+    /// handshakes with master and returns the stream
+    /// if server is master itself then returns None
+    pub fn handshake(&self) -> Result<Option<TcpStream>, HandshakeError> {
         let Some(master_address) = &self.replica_of else {
-            return Ok(());
+            return Ok(None);
         };
         let mut master_stream = TcpStream::connect(master_address)?;
         master_stream.set_read_timeout(Some(HANDSHAKE_TIMEOUT))?;
 
         self.handshake_with_master(&mut master_stream)?;
+        // A master can stay quiet for longer than the handshake timeout.
+        master_stream.set_read_timeout(None)?;
 
-        Ok(())
+        Ok(Some(master_stream))
     }
 
     fn handshake_with_master(

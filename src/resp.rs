@@ -1,8 +1,3 @@
-use std::io::Write;
-use std::net::TcpStream;
-
-use crate::error::CommandError;
-
 pub enum Reply {
     Simple(String),
     Bulk(String),
@@ -39,14 +34,6 @@ impl Reply {
             Self::FullResync(replid) => encode_fullresync(replid),
             //  Self::Nothing => String::new(),
         }
-    }
-
-    pub fn write_to(
-        &self,
-        stream: &mut TcpStream,
-    ) -> Result<(), CommandError> {
-        stream.write_all(&self.encode())?;
-        Ok(())
     }
 }
 

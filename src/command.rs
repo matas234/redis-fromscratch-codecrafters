@@ -87,6 +87,18 @@ impl Command {
                 | Self::Incr { .. }
         )
     }
+
+    // These run immediately inside MULTI instead of being queued.
+    pub fn controls_transaction(&self) -> bool {
+        matches!(
+            self,
+            Self::Multi
+                | Self::Exec
+                | Self::Discard
+                | Self::Watch { .. }
+                | Self::UnWatch
+        )
+    }
 }
 
 struct Args<I> {
