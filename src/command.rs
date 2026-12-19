@@ -74,6 +74,21 @@ pub enum Command {
     },
 }
 
+impl Command {
+    // BLPop is left out: a replica that replays it could block.
+    pub fn is_write(&self) -> bool {
+        matches!(
+            self,
+            Self::Set { .. }
+                | Self::RPush { .. }
+                | Self::LPush { .. }
+                | Self::LPop { .. }
+                | Self::XAdd { .. }
+                | Self::Incr { .. }
+        )
+    }
+}
+
 struct Args<I> {
     parts: I,
     command: String,

@@ -2,6 +2,8 @@ mod lists;
 mod streams;
 mod strings;
 
+use std::net::TcpStream;
+
 use crate::Store;
 use crate::command::Command;
 use crate::commands::strings::incr;
@@ -18,53 +20,69 @@ pub fn execute_command(
     command: Command,
     store: &Store,
     server: &Server,
-) -> Result<Reply, CommandError> {
+    stream: &mut TcpStream,
+) -> Result<(), CommandError> {
     match command {
-        Command::Ping => Ok(Reply::Simple("PONG".to_string())),
-        Command::Echo(word) => Ok(Reply::Bulk(word)),
-        Command::Get(key) => get(store, &key),
-        Command::RPush { key, elements } => rpush(store, key, elements),
-        Command::LPush { key, elements } => lpush(store, key, elements),
-        Command::LPop { key, number } => lpop(store, &key, number),
-        Command::LRange { key, start, end } => lrange(store, &key, start, end),
-        Command::LLen { key } => llen(store, &key),
-        Command::BLPop { key, timeout_until } => blpop(store, key, timeout_until),
-        Command::Type { key } => type_of(store, &key),
+        Command::Ping => Reply::Simple("PONG".to_string()).write_to(stream),
+        Command::Echo(word) => Reply::Bulk(word).write_to(stream),
+        Command::Get(key) => get(store, &key, stream),
+        Command::RPush { key, elements } => rpush(store, key, elements, stream),
+        Command::LPush { key, elements } => lpush(store, key, elements, stream),
+        Command::LPop { key, number } => lpop(store, &key, number, stream),
+        Command::LRange { key, start, end } => {
+            lrange(store, &key, start, end, stream)
+        }
+        Command::LLen { key } => llen(store, &key, stream),
+        Command::BLPop { key, timeout_until } => {
+            blpop(store, key, timeout_until, stream)
+        }
+        Command::Type { key } => type_of(store, &key, stream),
         Command::XRead {
             keys,
             ids,
             timeout_until,
-        } => xread(store, &keys, &ids, timeout_until),
+        } => xread(store, &keys, &ids, timeout_until, stream),
         Command::XAdd {
             key,
             entry_id,
             fields,
-        } => xadd(store, key, &entry_id, fields),
+        } => xadd(store, key, &entry_id, fields, stream),
         Command::XRange {
             key,
             start_id,
             end_id,
-        } => xrange(store, &key, &start_id, &end_id),
+        } => xrange(store, &key, &start_id, &end_id, stream),
         Command::Set {
             key,
             value,
             expires_at,
         } => {
             let value = Value::Text(value);
-            set(store, key, StoredValue { value, expires_at })
+            set(store, key, StoredValue { value, expires_at }, stream)
         }
-        Command::Incr { key } => incr(store, key),
-        Command::Info => Ok(Reply::Bulk(server.replication_info())),
-        Command::ReplConfig { listening_port } => Ok(Reply::Simple("OK".to_string())),
-        Command::PSync {
-            replicationid,
-            offset,
-        } => Ok(Reply::FullResync(server.master_replid())),
+        Command::Incr { key } => incr(store, key, stream),
+        Command::Info => {
+            Reply::Bulk(server.replication_info()).write_to(stream)
+        }
+        Command::ReplConfig { .. } => {
+            Reply::Simple("OK".to_string()).write_to(stream)
+        }
+        Command::PSync { .. } => psync(server, stream),
         _ => todo!(),
     }
 }
 
-fn type_of(store: &Store, key: &str) -> Result<Reply, CommandError> {
+fn psync(server: &Server, stream: &TcpStream) -> Result<(), CommandError> {
+    let full_resync = Reply::FullResync(server.master_replid()).encode();
+    server.add_connected_replica(stream, &full_resync)?;
+    Ok(())
+}
+
+fn type_of(
+    store: &Store,
+    key: &str,
+    stream: &mut TcpStream,
+) -> Result<(), CommandError> {
     let db = store.db.lock().unwrap();
     let name = match db.value(key) {
         Some(Value::List(_)) => "list",
@@ -72,5 +90,6 @@ fn type_of(store: &Store, key: &str) -> Result<Reply, CommandError> {
         Some(Value::Stream(_)) => "stream",
         None => "none",
     };
-    Ok(Reply::Simple(name.to_string()))
+    drop(db);
+    Reply::Simple(name.to_string()).write_to(stream)
 }

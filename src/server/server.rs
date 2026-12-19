@@ -1,10 +1,9 @@
 use crate::resp::Reply;
+use super::connected_replicas::ConnectedReplicas;
 
 use super::handshake_error::HandshakeError;
 use std::{
-    io::{BufRead, BufReader, Write},
-    net::TcpStream,
-    time::Duration,
+    io::{self, BufRead, BufReader, Write}, net::TcpStream, time::Duration,
 };
 
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(5);
@@ -14,6 +13,7 @@ pub struct Server {
     replica_of: Option<String>,
     master_replid: String,
     master_repl_offset: String,
+    connected_replicas: ConnectedReplicas,
 }
 
 const DEFAULT_PORT: u16 = 6379;
@@ -25,11 +25,29 @@ impl Default for Server {
             replica_of: None,
             master_replid: String::from("8371b4fb1155b71f4a04d3e1bc3e18c4a990aeeb"),
             master_repl_offset: String::from("0"),
+            connected_replicas: ConnectedReplicas::default(),
         }
     }
 }
 
 impl Server {
+    pub fn propogate(&self, bytes: &[u8]) {
+        if !self.is_master() { return; }
+        self.connected_replicas.propogate(bytes);
+    }
+
+    pub fn add_connected_replica(
+        &self,
+        stream: &TcpStream,
+        full_resync: &[u8],
+    ) -> io::Result<()> {
+        self.connected_replicas.register(stream, full_resync)
+    }
+
+    pub fn is_master(&self) -> bool {
+        self.replica_of.is_none()
+    }
+
     pub fn handshake(&self) -> Result<(), HandshakeError> {
         let Some(master_address) = &self.replica_of else {
             return Ok(());

@@ -1,3 +1,4 @@
+use std::net::TcpStream;
 use std::time::Instant;
 
 use crate::Store;
@@ -12,12 +13,14 @@ pub(super) fn xadd(
     key: String,
     entry_id: &str,
     fields: Vec<(String, String)>,
-) -> Result<Reply, CommandError> {
+    stream: &mut TcpStream,
+) -> Result<(), CommandError> {
     let mut db = store.db.lock().unwrap();
     let id = db.append_entry(key.clone(), entry_id, fields)?;
     db.incr_version(&key);
+    drop(db);
     store.pushed.notify_all();
-    Ok(Reply::Bulk(id.to_string()))
+    Reply::Bulk(id.to_string()).write_to(stream)
 }
 
 pub(super) fn xrange(
@@ -25,7 +28,8 @@ pub(super) fn xrange(
     key: &str,
     start_id: &str,
     end_id: &str,
-) -> Result<Reply, CommandError> {
+    stream: &mut TcpStream,
+) -> Result<(), CommandError> {
     let db = store.db.lock().unwrap();
 
     let entries = db.stream(key)?;
@@ -39,7 +43,8 @@ pub(super) fn xrange(
         .map(entry_to_reply)
         .collect();
 
-    Ok(Reply::Nested(replies))
+    drop(db);
+    Reply::Nested(replies).write_to(stream)
 }
 
 fn entry_to_reply(entry: &StreamEntry) -> Reply {
@@ -59,7 +64,8 @@ pub(super) fn xread(
     keys: &Vec<String>,
     ids: &Vec<String>,
     timeout_until: Timeout,
-) -> Result<Reply, CommandError> {
+    stream: &mut TcpStream,
+) -> Result<(), CommandError> {
     let mut db = store.db.lock().unwrap();
     // resolved before the loop so `$` stays put while we block
     let parsed_ids = keys
@@ -73,15 +79,20 @@ pub(super) fn xread(
 
         // if any read is succesful then return and dont wait
         if !streams.is_empty() {
-            return Ok(Reply::Nested(streams));
+            drop(db);
+            return Reply::Nested(streams).write_to(stream);
         }
         db = match timeout_until {
-            Timeout::NoBlock => return Ok(Reply::NullArray),
+            Timeout::NoBlock => {
+                drop(db);
+                return Reply::NullArray.write_to(stream);
+            }
             Timeout::Indefinite => store.pushed.wait(db).unwrap(),
             Timeout::Until(deadline) => {
                 let Some(remaining) = deadline.checked_duration_since(Instant::now())
                 else {
-                    return Ok(Reply::NullArray);
+                    drop(db);
+                    return Reply::NullArray.write_to(stream);
                 };
                 store.pushed.wait_timeout(db, remaining).unwrap().0
             }

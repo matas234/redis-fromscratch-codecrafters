@@ -1,13 +1,20 @@
 use std::collections::HashMap;
+use std::net::TcpStream;
 
 use crate::Store;
 use crate::command::Command;
 use crate::error::CommandError;
 use crate::resp::Reply;
 
+// Keeps the raw input so EXEC can propagate it.
+pub struct QueuedCommand {
+    pub command: Command,
+    pub input: Vec<u8>,
+}
+
 #[derive(Default)]
 pub struct Transaction {
-    queue: Option<Vec<Command>>,
+    queue: Option<Vec<QueuedCommand>>,
     watched: HashMap<String, u64>,
 }
 impl Transaction {
@@ -37,28 +44,35 @@ impl Transaction {
             .any(|key| self.versions_differ(store, key))
     }
 
-    pub fn start_transaction(&mut self) -> Result<Reply, CommandError> {
+    pub fn start_transaction(
+        &mut self,
+        stream: &mut TcpStream,
+    ) -> Result<(), CommandError> {
         // todo: check redis handling of this
         if self.is_in_multi() {
             return Err(CommandError::NestedMultiCalls);
         }
         self.queue = Some(Vec::new());
-        Ok(Reply::Simple("OK".to_string()))
+        Reply::Simple("OK".to_string()).write_to(stream)
     }
 
-    pub fn discard_transaction(&mut self) -> Result<Reply, CommandError> {
+    pub fn discard_transaction(
+        &mut self,
+        stream: &mut TcpStream,
+    ) -> Result<(), CommandError> {
         if !self.is_in_multi() {
             return Err(CommandError::DiscardBeforeMulti);
         }
         self.reset_client();
-        Ok(Reply::Simple("OK".to_string()))
+        Reply::Simple("OK".to_string()).write_to(stream)
     }
 
     pub fn watch_transaction(
         &mut self,
         store: &Store,
         keys: &Vec<String>,
-    ) -> Result<Reply, CommandError> {
+        stream: &mut TcpStream,
+    ) -> Result<(), CommandError> {
         if self.is_in_multi() {
             return Err(CommandError::WatchAfterMulti);
         }
@@ -66,16 +80,19 @@ impl Transaction {
             let db_version = self.get_db_version(store, key);
             self.set_version(key, db_version);
         }
-        Ok(Reply::Simple("OK".to_string()))
+        Reply::Simple("OK".to_string()).write_to(stream)
     }
 
-    pub fn unwatch_transaction(&mut self) -> Result<Reply, CommandError> {
+    pub fn unwatch_transaction(
+        &mut self,
+        stream: &mut TcpStream,
+    ) -> Result<(), CommandError> {
         self.watched.clear();
-        Ok(Reply::Simple("OK".to_string()))
+        Reply::Simple("OK".to_string()).write_to(stream)
     }
 
     // returns owned queue  (.take resets the original to None)
-    pub fn reset_client(&mut self) -> Vec<Command> {
+    pub fn reset_client(&mut self) -> Vec<QueuedCommand> {
         self.watched.clear();
         self.queue.take().unwrap()
     }
@@ -83,7 +100,7 @@ impl Transaction {
     pub fn try_take_commands(
         &mut self,
         store: &Store,
-    ) -> Result<Option<Vec<Command>>, CommandError> {
+    ) -> Result<Option<Vec<QueuedCommand>>, CommandError> {
         if !self.is_in_multi() {
             return Err(CommandError::ExecBeforeMulti);
         }
@@ -96,7 +113,8 @@ impl Transaction {
         Ok(Some(queued_commands))
     }
 
-    pub fn enqueue(&mut self, command: Command) {
-        self.queue.as_mut().unwrap().push(command);
+    pub fn enqueue(&mut self, command: Command, input: Vec<u8>) {
+        let queued = QueuedCommand { command, input };
+        self.queue.as_mut().unwrap().push(queued);
     }
 }

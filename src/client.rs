@@ -34,64 +34,89 @@ impl Client {
         self.stream.read(&mut self.buffer)
     }
 
-    fn write_response(&mut self, response: &[u8]) -> io::Result<()> {
-        self.stream.write_all(response)
+    fn respond(&mut self, bytes_read: usize) -> io::Result<()> {
+        let input = self.buffer[..bytes_read].to_vec();
+        let result = parse_command(&input)
+            .and_then(|command| self.run_command(command, input));
+        self.report_error(result)
     }
 
-    fn respond(&mut self, bytes_read: usize) -> Vec<u8> {
-        let input = &self.buffer[..bytes_read];
-
-        let result = parse_command(input).and_then(|command| self.run_command(command));
+    fn report_error(&mut self, result: Result<(), CommandError>) -> io::Result<()> {
         match result {
-            Ok(reply) => reply.encode(),
-            Err(error) => format!("-{error}\r\n").into_bytes(),
+            Ok(()) => Ok(()),
+            Err(CommandError::Io(error)) => Err(error),
+            Err(error) => {
+                let reply = Reply::Error(error.to_string());
+                self.stream.write_all(&reply.encode())
+            }
         }
     }
 
     pub fn handle_client(&mut self) -> io::Result<()> {
+        // EXEC sends several small writes, which Nagle's algorithm would delay.
+        self.stream.set_nodelay(true)?;
         loop {
             let bytes_read = self.read_bytes()?;
             if bytes_read == 0 {
                 // client disconnected
                 return Ok(());
             }
-            let response = self.respond(bytes_read);
-            self.write_response(&response)?;
+            self.respond(bytes_read)?;
         }
     }
 }
 
 impl Client {
-    fn run_command(&mut self, command: Command) -> Result<Reply, CommandError> {
+    fn run_command(
+        &mut self,
+        command: Command,
+        input: Vec<u8>,
+    ) -> Result<(), CommandError> {
+        let stream = &mut self.stream;
         match command {
-            Command::Multi => self.transaction.start_transaction(),
+            Command::Multi => self.transaction.start_transaction(stream),
             Command::Exec => self.run_exec(),
-            Command::Discard => self.transaction.discard_transaction(),
+            Command::Discard => self.transaction.discard_transaction(stream),
             Command::Watch { keys } => {
-                self.transaction.watch_transaction(&self.store, &keys)
+                self.transaction.watch_transaction(&self.store, &keys, stream)
             }
-            Command::UnWatch => self.transaction.unwatch_transaction(),
+            Command::UnWatch => self.transaction.unwatch_transaction(stream),
             _ if self.transaction.is_in_multi() => {
-                self.transaction.enqueue(command);
-                Ok(Reply::Simple("QUEUED".to_string()))
+                self.transaction.enqueue(command, input);
+                Reply::Simple("QUEUED".to_string()).write_to(stream)
             }
-            _ => execute_command(command, &self.store, &self.server),
+            _ => self.execute_and_propogate(command, &input),
         }
     }
 
-    fn run_exec(&mut self) -> Result<Reply, CommandError> {
+    fn execute_and_propogate(
+        &mut self,
+        command: Command,
+        input: &[u8],
+    ) -> Result<(), CommandError> {
+        let command_is_write = command.is_write();
+        let result =
+            execute_command(command, &self.store, &self.server, &mut self.stream);
+        // An Io error means only the reply failed: the write itself was applied.
+        let was_applied = matches!(result, Ok(()) | Err(CommandError::Io(_)));
+        if command_is_write && was_applied {
+            self.server.propogate(input);
+        }
+        result
+    }
+
+    fn run_exec(&mut self) -> Result<(), CommandError> {
         let queued_commands = self.transaction.try_take_commands(&self.store)?;
         let Some(queued_commands) = queued_commands else {
-            return Ok(Reply::NullArray);
+            return Reply::NullArray.write_to(&mut self.stream);
         };
-        let mut replies: Vec<Reply> = Vec::new();
-        for command in queued_commands {
-            let reply = match execute_command(command, &self.store, &self.server) {
-                Ok(reply) => reply,
-                Err(error) => Reply::Error(error.to_string()),
-            };
-            replies.push(reply);
+        let header = format!("*{}\r\n", queued_commands.len());
+        let mut outcome = self.stream.write_all(header.as_bytes());
+        // A failed reply must not stop the rest of the transaction.
+        for queued in queued_commands {
+            let result = self.execute_and_propogate(queued.command, &queued.input);
+            outcome = outcome.and(self.report_error(result));
         }
-        Ok(Reply::Nested(replies))
+        Ok(outcome?)
     }
 }

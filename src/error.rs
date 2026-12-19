@@ -1,4 +1,4 @@
-use std::fmt;
+use std::{fmt, io};
 
 pub enum CommandError {
     WrongType,
@@ -16,6 +16,13 @@ pub enum CommandError {
     WatchAfterMulti,
     UnknownCommand(String),
     WrongArguments(String),
+    Io(io::Error),
+}
+
+impl From<io::Error> for CommandError {
+    fn from(error: io::Error) -> Self {
+        Self::Io(error)
+    }
 }
 
 impl fmt::Display for CommandError {
@@ -51,6 +58,7 @@ impl fmt::Display for CommandError {
             Self::WrongArguments(text) => {
                 return write!(f, "ERR wrong number of arguments for {text}");
             }
+            Self::Io(error) => return write!(f, "ERR {error}"),
         };
         f.write_str(message)
     }
