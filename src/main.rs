@@ -24,7 +24,7 @@ pub struct Store {
 }
 
 fn load_database(store: &Store, server: &Server) {
-    let path = server.dir.join(&server.db_file_name);
+    let path = server.config_dir().join(server.config_db_file_name());
     let entries = rdb_file::read(path).unwrap_or_else(|error| {
         eprintln!("{error}");
         std::process::exit(1);

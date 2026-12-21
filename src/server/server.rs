@@ -1,10 +1,13 @@
 use super::replication::Replication;
 use crate::resp::Reply;
+use crate::server::config;
 
+use super::config::ServerConfig;
 use super::handshake_error::HandshakeError;
+
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpStream;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(5);
@@ -14,8 +17,7 @@ pub struct Server {
     replica_of: Option<String>,
     master_replid: String,
     pub replication: Replication,
-    pub dir: PathBuf,
-    pub db_file_name: String,
+    config: ServerConfig,
 }
 
 const DEFAULT_PORT: u16 = 6379;
@@ -29,8 +31,7 @@ impl Default for Server {
                 "8371b4fb1155b71f4a04d3e1bc3e18c4a990aeeb",
             ),
             replication: Replication::default(),
-            dir: PathBuf::from("."),
-            db_file_name: String::from("dump.rdb"),
+            config: ServerConfig::default(),
         }
     }
 }
@@ -45,6 +46,30 @@ impl Server {
 
     pub fn is_master(&self) -> bool {
         self.replica_of.is_none()
+    }
+
+    pub fn config_dir(&self) -> &Path {
+        &self.config.dir
+    }
+
+    pub fn config_db_file_name(&self) -> &str {
+        &self.config.db_file_name
+    }
+
+    pub fn config_append_only(&self) -> bool {
+        self.config.append_only
+    }
+
+    pub fn config_append_dir_name(&self) -> &Path {
+        &self.config.append_dir_name
+    }
+
+    pub fn config_append_file_name(&self) -> &Path {
+        &self.config.append_file_name
+    }
+
+    pub fn config_append_fsync(&self) -> &str {
+        &self.config.append_fsync
     }
 
     /// handshakes with master and returns the stream
@@ -143,6 +168,14 @@ impl Server {
     }
 }
 
+fn parse_yes_no(text: &str) -> Result<bool, &'static str> {
+    match text.to_ascii_lowercase().as_str() {
+        "yes" => Ok(true),
+        "no" => Ok(false),
+        _ => Err("argument must be 'yes' or 'no'"),
+    }
+}
+
 impl Server {
     pub fn replication_info(&self) -> String {
         [
@@ -185,14 +218,34 @@ impl Server {
                         args.next().ok_or("--replicaof needs a value")?;
                     server.replica_of = Some(Self::parse_replicaof(&value)?);
                 }
+                "--dbfilename" => {
+                    server.config.db_file_name =
+                        args.next().ok_or("--dbfilename needs a value")?;
+                }
                 "--dir" => {
-                    server.dir =
+                    server.config.dir =
                         args.next().ok_or("--dir needs a value")?.into();
                 }
-                "--dbfilename" => {
+                "--appendonly" => {
                     let value =
-                        args.next().ok_or("--dbfilename needs a value")?;
-                    server.db_file_name = value;
+                        args.next().ok_or("--appendonly needs a value")?;
+                    server.config.append_only = parse_yes_no(&value)?;
+                }
+                "--appenddirname" => {
+                    server.config.append_dir_name = args
+                        .next()
+                        .ok_or("--appenddirname needs a value")?
+                        .into();
+                }
+                "--appendfilename" => {
+                    server.config.append_file_name = args
+                        .next()
+                        .ok_or("--appendfilename needs a value")?
+                        .into();
+                }
+                "--appendfsync" => {
+                    server.config.append_fsync =
+                        args.next().ok_or("--appendfsync needs a value")?;
                 }
                 _ => return Err(format!("unknown argument: {arg}")),
             }

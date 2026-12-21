@@ -3,26 +3,41 @@ use crate::timeout::Timeout;
 
 use std::time::{Duration, Instant};
 
-pub enum ConfigKeys {
+pub enum ConfigKey {
     Dir,
     DbFileName,
-    Both,
+    AppendOnly,
+    AppendDirName,
+    AppendFileName,
+    AppendFSync,
 }
-impl ConfigKeys {
-    fn from_name(name: &str) -> Result<Self, CommandError> {
-        match name.to_ascii_lowercase().as_str() {
-            "dir" => Ok(Self::Dir),
-            "dbfilename" => Ok(Self::DbFileName),
-            _ => Err(CommandError::Syntax),
+
+impl ConfigKey {
+    const ALL: [Self; 6] = [
+        Self::Dir,
+        Self::DbFileName,
+        Self::AppendOnly,
+        Self::AppendDirName,
+        Self::AppendFileName,
+        Self::AppendFSync,
+    ];
+
+    pub fn name(&self) -> &'static str {
+        match self {
+            Self::Dir => "dir",
+            Self::DbFileName => "dbfilename",
+            Self::AppendOnly => "appendonly",
+            Self::AppendDirName => "appenddirname",
+            Self::AppendFileName => "appendfilename",
+            Self::AppendFSync => "appendfsync",
         }
     }
 
-    fn and(self, other: Self) -> Self {
-        match (self, other) {
-            (Self::Dir, Self::Dir) => Self::Dir,
-            (Self::DbFileName, Self::DbFileName) => Self::DbFileName,
-            _ => Self::Both,
-        }
+    fn from_name(name: &str) -> Result<Self, CommandError> {
+        Self::ALL
+            .into_iter()
+            .find(|key| key.name().eq_ignore_ascii_case(name))
+            .ok_or(CommandError::Syntax)
     }
 }
 
@@ -102,7 +117,7 @@ pub enum Command {
         timeout: Duration,
     },
     ConfigGet {
-        config_keys: ConfigKeys,
+        config_key: ConfigKey,
     },
     Keys {
         pattern: String,
@@ -387,11 +402,8 @@ pub fn parse_command(content: &[u8]) -> Result<Command, CommandError> {
             if !args.next_arg()?.eq_ignore_ascii_case("GET") {
                 return Err(CommandError::Syntax);
             }
-            let mut config_keys = ConfigKeys::from_name(args.next_arg()?)?;
-            for name in &mut args.parts {
-                config_keys = config_keys.and(ConfigKeys::from_name(name)?);
-            }
-            Ok(Command::ConfigGet { config_keys })
+            let config_key = ConfigKey::from_name(args.next_arg()?)?;
+            Ok(Command::ConfigGet { config_key })
         }
         "KEYS" => {
             let pattern = args.next_arg()?.to_string();

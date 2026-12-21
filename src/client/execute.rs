@@ -53,7 +53,7 @@ impl Client {
             Command::ReplConfigGetAck =>                   self.get_ack(),
             Command::ReplConfigAck { offset } =>           self.record_ack(offset),
             Command::Wait { num_replicas, timeout } =>     self.wait(num_replicas, timeout),
-            Command::ConfigGet { config_keys } =>          self.config_get(config_keys),
+            Command::ConfigGet { config_key } =>           self.config_get(config_key),
             Command::Keys { pattern } =>                   self.keys(&pattern),
         }
     }

@@ -1,8 +1,6 @@
 use std::fs;
 use std::io;
-use std::net::Shutdown::Read;
 use std::path::PathBuf;
-use std::time::{Duration, Instant, SystemTime};
 
 use super::rdb_error::RdbError;
 use super::reader::Reader;
@@ -13,7 +11,7 @@ use crate::db::{StoredValue, Value};
 const MAGIC_STRING: &str = "REDIS0011";
 const METADATA_MARKER: u8 = 0xFA;
 const DB_MARKER: u8 = 0xFE;
-const HASH_SIZE_INFO_MARKER: u8 = 0xFB;
+// const HASH_SIZE_INFO_MARKER: u8 = 0xFB;
 const STRING_TYPE: u8 = 0x00;
 const EXPIRY_MILLISECONDS_MARKER: u8 = 0xFC; // followed by 8 bytes
 const EXPIRY_SECONDS_MARKER: u8 = 0xFD; // followed by 4 bytes
