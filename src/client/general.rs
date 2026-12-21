@@ -23,4 +23,18 @@ impl Client {
         drop(db);
         self.send_reply(Reply::Simple(name.to_string()))
     }
+
+    pub(super) fn keys(&mut self, pattern: &str) -> Result<(), CommandError> {
+        println!("{}", pattern);
+        let reply = match pattern {
+            "*" => {
+                let db = self.store.db.lock().unwrap();
+                let keys = db.get_keys();
+                Reply::Array(keys)
+            }
+            _ => todo!(),
+        };
+        self.send_reply(reply)?;
+        Ok(())
+    }
 }

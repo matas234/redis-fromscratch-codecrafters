@@ -3,6 +3,29 @@ use crate::timeout::Timeout;
 
 use std::time::{Duration, Instant};
 
+pub enum ConfigKeys {
+    Dir,
+    DbFileName,
+    Both,
+}
+impl ConfigKeys {
+    fn from_name(name: &str) -> Result<Self, CommandError> {
+        match name.to_ascii_lowercase().as_str() {
+            "dir" => Ok(Self::Dir),
+            "dbfilename" => Ok(Self::DbFileName),
+            _ => Err(CommandError::Syntax),
+        }
+    }
+
+    fn and(self, other: Self) -> Self {
+        match (self, other) {
+            (Self::Dir, Self::Dir) => Self::Dir,
+            (Self::DbFileName, Self::DbFileName) => Self::DbFileName,
+            _ => Self::Both,
+        }
+    }
+}
+
 pub enum Command {
     Ping,
     Echo(String),
@@ -77,6 +100,12 @@ pub enum Command {
     Wait {
         num_replicas: u64,
         timeout: Duration,
+    },
+    ConfigGet {
+        config_keys: ConfigKeys,
+    },
+    Keys {
+        pattern: String,
     },
 }
 
@@ -353,6 +382,20 @@ pub fn parse_command(content: &[u8]) -> Result<Command, CommandError> {
                 num_replicas,
                 timeout: Duration::from_millis(timeout),
             })
+        }
+        "CONFIG" => {
+            if !args.next_arg()?.eq_ignore_ascii_case("GET") {
+                return Err(CommandError::Syntax);
+            }
+            let mut config_keys = ConfigKeys::from_name(args.next_arg()?)?;
+            for name in &mut args.parts {
+                config_keys = config_keys.and(ConfigKeys::from_name(name)?);
+            }
+            Ok(Command::ConfigGet { config_keys })
+        }
+        "KEYS" => {
+            let pattern = args.next_arg()?.to_string();
+            Ok(Command::Keys { pattern })
         }
         unknown_command => {
             Err(CommandError::UnknownCommand(unknown_command.into()))

@@ -2,11 +2,9 @@ use super::replication::Replication;
 use crate::resp::Reply;
 
 use super::handshake_error::HandshakeError;
-use std::{
-    io::{BufRead, BufReader, Read, Write},
-    net::TcpStream,
-    time::Duration,
-};
+use std::io::{BufRead, BufReader, Read, Write};
+use std::net::TcpStream;
+use std::time::Duration;
 
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(5);
 
@@ -15,6 +13,8 @@ pub struct Server {
     replica_of: Option<String>,
     master_replid: String,
     pub replication: Replication,
+    pub dir: String,
+    pub db_file_name: String,
 }
 
 const DEFAULT_PORT: u16 = 6379;
@@ -28,6 +28,8 @@ impl Default for Server {
                 "8371b4fb1155b71f4a04d3e1bc3e18c4a990aeeb",
             ),
             replication: Replication::default(),
+            dir: String::from("."),
+            db_file_name: String::from("dump.rdb"),
         }
     }
 }
@@ -181,6 +183,14 @@ impl Server {
                     let value =
                         args.next().ok_or("--replicaof needs a value")?;
                     server.replica_of = Some(Self::parse_replicaof(&value)?);
+                }
+                "--dir" => {
+                    server.dir = args.next().ok_or("--dir needs a value")?;
+                }
+                "--dbfilename" => {
+                    let value =
+                        args.next().ok_or("--dbfilename needs a value")?;
+                    server.db_file_name = value;
                 }
                 _ => return Err(format!("unknown argument: {arg}")),
             }

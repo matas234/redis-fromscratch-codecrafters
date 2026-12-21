@@ -45,6 +45,10 @@ pub struct Db {
 }
 
 impl Db {
+    pub fn get_keys(&self) -> Vec<String> {
+        self.entries.keys().cloned().collect()
+    }
+
     pub fn value(&self, key: &str) -> Option<&Value> {
         let stored = self.entries.get(key)?;
         if stored.is_expired() {

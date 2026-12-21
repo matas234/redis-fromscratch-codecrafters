@@ -1,6 +1,7 @@
 mod execute;
 mod general;
 mod lists;
+mod persistence;
 mod replication;
 mod streams;
 mod strings;
@@ -13,6 +14,7 @@ use std::sync::Arc;
 
 use crate::Store;
 use crate::command::{command_length, parse_command};
+use crate::db::Db;
 use crate::error::CommandError;
 use crate::resp::Reply;
 use crate::server::Server;
@@ -45,7 +47,6 @@ impl Client {
             is_master_connection,
         }
     }
-
     pub fn handle_client(&mut self) -> io::Result<()> {
         // EXEC sends several small writes, which Nagle's algorithm would delay.
         self.stream.set_nodelay(true)?;

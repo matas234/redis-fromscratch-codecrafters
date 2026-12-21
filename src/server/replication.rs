@@ -12,13 +12,13 @@ struct Replica {
 }
 
 #[derive(Default)]
-struct State {
+struct ReplicaProgress {
     // Bytes sent to replicas on a master, bytes processed on a replica.
     offset: u64,
     replicas: Vec<Replica>,
 }
 
-impl State {
+impl ReplicaProgress {
     fn send(&mut self, bytes: &[u8]) {
         self.offset += bytes.len() as u64;
         self.replicas
@@ -35,8 +35,8 @@ impl State {
 
 #[derive(Default)]
 pub struct Replication {
-    state: Mutex<State>,
-    acked: Condvar,
+    progress: Mutex<ReplicaProgress>,
+    ack_received: Condvar,
 }
 
 impl Replication {
@@ -48,9 +48,9 @@ impl Replication {
     ) -> io::Result<()> {
         let address = stream.peer_addr()?;
         let mut stream = stream.try_clone()?;
-        let mut state = self.state.lock().unwrap();
+        let mut progress = self.progress.lock().unwrap();
         stream.write_all(full_resync)?;
-        state.replicas.push(Replica {
+        progress.replicas.push(Replica {
             address,
             stream,
             acked_offset: 0,
@@ -59,43 +59,44 @@ impl Replication {
     }
 
     pub fn propagate(&self, bytes: &[u8]) {
-        self.state.lock().unwrap().send(bytes);
+        self.progress.lock().unwrap().send(bytes);
     }
 
     pub fn record_processed(&self, length: u64) {
-        self.state.lock().unwrap().offset += length;
+        self.progress.lock().unwrap().offset += length;
     }
 
     pub fn record_ack(&self, address: SocketAddr, offset: u64) {
-        let mut state = self.state.lock().unwrap();
-        for replica in &mut state.replicas {
+        let mut progress = self.progress.lock().unwrap();
+        for replica in &mut progress.replicas {
             if replica.address == address {
                 replica.acked_offset = offset;
             }
         }
-        self.acked.notify_all();
+        self.ack_received.notify_all();
     }
 
     pub fn offset(&self) -> u64 {
-        self.state.lock().unwrap().offset
+        self.progress.lock().unwrap().offset
     }
 
     /// Returns how many replicas have everything sent before this call.
     pub fn wait(&self, wanted: u64, timeout: Duration) -> usize {
-        let mut state = self.state.lock().unwrap();
-        let target = state.offset;
+        let mut progress = self.progress.lock().unwrap();
+        let target = progress.offset;
         if target == 0 {
-            return state.replicas.len();
+            return progress.replicas.len();
         }
-        let get_ack =
-            Reply::Array(vec!["REPLCONF".into(), "GETACK".into(), "*".into()]);
-        state.send(&get_ack.encode());
-        let (state, _) = self
-            .acked
-            .wait_timeout_while(state, timeout, |state| {
-                (state.count_acked(target) as u64) < wanted
+        let get_ack_bytes =
+            Reply::Array(vec!["REPLCONF".into(), "GETACK".into(), "*".into()])
+                .encode();
+        progress.send(&get_ack_bytes);
+        let (progress, _) = self
+            .ack_received
+            .wait_timeout_while(progress, timeout, |progress| {
+                (progress.count_acked(target) as u64) < wanted
             })
             .unwrap();
-        state.count_acked(target)
+        progress.count_acked(target)
     }
 }

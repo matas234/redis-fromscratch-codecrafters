@@ -22,16 +22,17 @@ const EMPTY_RDB: &[u8] = &[
 ];
 
 impl Reply {
+    #[rustfmt::skip]
     pub fn encode(&self) -> Vec<u8> {
         match self {
-            Self::Simple(text) => format!("+{text}\r\n").into(),
-            Self::Bulk(text) => encode_bulk(text),
-            Self::Integer(number) => format!(":{number:+}\r\n").into(),
-            Self::Array(items) => encode_array(items),
-            Self::Nested(replies) => encode_nested(replies),
-            Self::NullBulk => "$-1\r\n".into(),
-            Self::NullArray => "*-1\r\n".into(),
-            Self::Error(message) => format!("-{message}\r\n").into(),
+            Self::Simple(text)       => format!("+{text}\r\n").into(),
+            Self::Bulk(text)         => encode_bulk(text),
+            Self::Integer(number)    => format!(":{number:+}\r\n").into(),
+            Self::Array(items)       => encode_array(items),
+            Self::Nested(replies)    => encode_nested(replies),
+            Self::NullBulk           => "$-1\r\n".into(),
+            Self::NullArray          => "*-1\r\n".into(),
+            Self::Error(message)     => format!("-{message}\r\n").into(),
             Self::FullResync(replid) => encode_fullresync(replid),
             //  Self::Nothing => String::new(),
         }
