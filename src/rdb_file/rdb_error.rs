@@ -1,5 +1,6 @@
 use std::fmt;
 use std::io;
+
 #[derive(Debug)]
 pub enum RdbError {
     Io(io::Error),

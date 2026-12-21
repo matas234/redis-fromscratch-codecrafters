@@ -10,7 +10,6 @@ impl<'a> Reader<'a> {
     }
 }
 
-
 impl<'a> Reader<'a> {
     pub fn take(&mut self, count: usize) -> Result<&'a [u8], RdbError> {
         let (taken, rest) = self
@@ -20,7 +19,7 @@ impl<'a> Reader<'a> {
         self.bytes = rest;
         Ok(taken)
     }
-    
+
     pub fn take_fixed<const N: usize>(&mut self) -> Result<[u8; N], RdbError> {
         let slice = self.take(N)?;
         <[u8; N]>::try_from(slice)
@@ -34,7 +33,6 @@ impl<'a> Reader<'a> {
     pub fn take_byte(&mut self) -> Result<u8, RdbError> {
         Ok(self.take(1)?[0])
     }
-
 
     fn take_integer_string(&mut self, marker: u8) -> Result<String, RdbError> {
         match marker {
@@ -53,7 +51,7 @@ impl<'a> Reader<'a> {
             0b10 => {
                 let next_bytes: [u8; 4] = self.take_fixed()?;
                 Ok(u32::from_be_bytes(next_bytes) as usize)
-            },
+            }
             _ => Err(RdbError::Corrupt("expected a size")),
         }
     }
@@ -79,9 +77,8 @@ impl<'a> Reader<'a> {
             0b10 => {
                 let next_bytes: [u8; 4] = self.take_fixed()?;
                 Ok(u32::from_be_bytes(next_bytes) as usize)
-            },
+            }
             _ => Err(RdbError::Corrupt("expected a size")),
         }
     }
-
 }

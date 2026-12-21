@@ -3,6 +3,7 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::thread;
 
 mod client;
+mod clock;
 mod command;
 mod db;
 mod error;
