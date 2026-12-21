@@ -25,7 +25,6 @@ impl Client {
     }
 
     pub(super) fn keys(&mut self, pattern: &str) -> Result<(), CommandError> {
-        println!("{}", pattern);
         let reply = match pattern {
             "*" => {
                 let db = self.store.db.lock().unwrap();

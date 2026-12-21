@@ -6,6 +6,7 @@ mod client;
 mod command;
 mod db;
 mod error;
+mod rdb_file;
 mod resp;
 mod server;
 mod stream_id;
@@ -19,6 +20,18 @@ use server::Server;
 pub struct Store {
     db: Mutex<Db>,
     pushed: Condvar,
+}
+
+fn load_database(store: &Store, server: &Server) {
+    let path = server.dir.join(&server.db_file_name);
+    let entries = rdb_file::read(path).unwrap_or_else(|error| {
+        eprintln!("{error}");
+        std::process::exit(1);
+    });
+    let mut db = store.db.lock().unwrap();
+    for (key, stored) in entries {
+        db.insert(key, stored);
+    }
 }
 
 fn main() {
@@ -40,6 +53,7 @@ fn main() {
     });
 
     let store = Arc::new(Store::default());
+    load_database(&store, &server);
 
     if let Some(stream) = master_stream {
         let store = Arc::clone(&store);
